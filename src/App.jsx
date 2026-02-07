@@ -1,0 +1,657 @@
+import React, { useState, useEffect, useRef } from 'react'
+import GameScreen from './components/screens/GameScreen'
+import HomeScreen from './components/screens/HomeScreen'
+import LevelSelectScreen from './components/screens/LevelSelectScreen'
+import WinScreen from './components/screens/WinScreen'
+import FailScreen from './components/screens/FailScreen'
+import LeaderboardScreen from './components/screens/LeaderboardScreen'
+import ProfileScreen from './components/screens/ProfileScreen'
+import DailyPuzzleScreen from './components/screens/DailyPuzzleScreen'
+import TelegramLoginScreen from './components/screens/TelegramLoginScreen'
+import TasksScreen from './components/screens/TasksScreen'
+import AdminPayoutsScreen from './components/screens/AdminPayoutsScreen'
+import BottomNav from './components/BottomNav'
+import { generatePuzzle } from './utils/gameLogic'
+import { getCachedUserData, saveUserData, updateCachedUserStats } from './utils/persistence'
+import { configAPI, userAPI } from './services/api'
+import { showInterstitialAd } from './services/ads'
+import { initAnalytics, setAnalyticsUser, trackEvent, trackScreen } from './services/analytics'
+
+const App = () => {
+  const defaultConfig = {
+    rewards: {
+      puzzleWinCoins: 50,
+      gameWinCoins: 12,
+      adTaskRewardCoins: 10,
+      referralReferrerCoins: 50,
+      referralReferredCoins: 20
+    },
+    limits: {
+      puzzleRetryLimit: 3,
+      adTaskDailyLimit: 5
+    },
+    timers: {
+      gameTimeLimitSeconds: 60,
+      retryWaitSeconds: 30
+    },
+    costs: {
+      retrySkipCoinCost: 10
+    }
+  }
+
+  const baseRetryWaitSeconds = 30
+  const retryWaitStepSeconds = 15
+  const retryWaitResetMs = 10 * 60 * 1000
+  const retryStateResetMs = 24 * 60 * 60 * 1000
+  const retryStateKey = 'retryCooldownByLevel'
+
+  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [user, setUser] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [currentTab, setCurrentTab] = useState('home')
+  const [currentScreen, setCurrentScreen] = useState('home')
+  const [puzzleCache, setPuzzleCache] = useState({})
+  const [gameConfig, setGameConfig] = useState(defaultConfig)
+  const [gameRetryCount, setGameRetryCount] = useState(0)
+  const [retryWaitSeconds, setRetryWaitSeconds] = useState(baseRetryWaitSeconds)
+  const [activeRetryLevel, setActiveRetryLevel] = useState(null)
+  const [retryCooldownByLevel, setRetryCooldownByLevel] = useState({})
+  const retryCooldownRef = useRef({})
+  const analyticsReadyRef = useRef(false)
+  const [gameState, setGameState] = useState({
+    grid: [],
+    target: 0,
+    coins: 150,
+    tickets: 0,
+    stars: 0,
+    moveCount: 0,
+    selectedRow: null,
+    selectedCol: null,
+    selectedType: null,
+    undoAvailable: false,
+    currentLevel: 1,
+    completedLevels: [],
+    coinsWon: 0,
+  })
+
+  useEffect(() => {
+    if (!analyticsReadyRef.current) {
+      initAnalytics('G-CJVXG39BH6')
+      analyticsReadyRef.current = true
+    }
+  }, [])
+
+  useEffect(() => {
+    const applyAdminRoute = () => {
+      const hash = window.location.hash
+      if (hash === '#admin-payouts') {
+        setCurrentScreen('adminPayouts')
+        setCurrentTab('home')
+      }
+    }
+
+    applyAdminRoute()
+    window.addEventListener('hashchange', applyAdminRoute)
+    return () => window.removeEventListener('hashchange', applyAdminRoute)
+  }, [])
+
+  useEffect(() => {
+    const screenName = currentScreen === 'home'
+      ? `home_${currentTab}`
+      : currentScreen
+    trackScreen(screenName, { screen_class: 'App' })
+  }, [currentScreen, currentTab])
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(retryStateKey)
+      if (!raw) return
+      const stored = JSON.parse(raw)
+      const now = Date.now()
+      const nextMap = Object.entries(stored || {}).reduce((acc, [levelKey, entry]) => {
+        const lastAt = Number(entry?.lastRetryEventAt || 0)
+        const waitSeconds = Number(entry?.retryWaitSeconds || 0)
+        if (!lastAt || !waitSeconds) return acc
+
+        const ageMs = now - lastAt
+        if (ageMs >= retryStateResetMs) return acc
+
+        acc[levelKey] = {
+          lastRetryEventAt: lastAt,
+          retryWaitSeconds: Math.max(baseRetryWaitSeconds, waitSeconds)
+        }
+        return acc
+      }, {})
+
+      retryCooldownRef.current = nextMap
+      setRetryCooldownByLevel(nextMap)
+    } catch (error) {
+      console.error('Failed to restore retry cooldown state:', error)
+    }
+  }, [])
+
+  useEffect(() => {
+    retryCooldownRef.current = retryCooldownByLevel
+  }, [retryCooldownByLevel])
+
+  // Initialize app and check for existing session
+  useEffect(() => {
+    const initializeApp = async () => {
+      try {
+        const configResponse = await configAPI.getGameplay()
+        if (configResponse?.data) {
+          setGameConfig(configResponse.data)
+        }
+
+        const token = localStorage.getItem('token')
+        
+        if (token) {
+          // Check for cached user data
+          const cachedUser = getCachedUserData()
+          
+          if (cachedUser) {
+            setUser(cachedUser)
+            setGameState(prev => ({
+              ...prev,
+              coins: cachedUser.coins,
+              tickets: cachedUser.tickets || 0,
+              stars: cachedUser.stars || 0,
+              currentLevel: cachedUser.currentLevel,
+              completedLevels: cachedUser.completedLevels || []
+            }))
+            if (cachedUser.telegramId) {
+              setAnalyticsUser(String(cachedUser.telegramId), {
+                telegramUsername: cachedUser.telegramUsername || undefined
+              })
+            }
+            setIsAuthenticated(true)
+          }
+        }
+      } catch (error) {
+        console.error('Error initializing app:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    initializeApp()
+  }, [])
+
+  const handleLoginSuccess = (userData) => {
+    // Save user data locally
+    saveUserData(userData)
+    setUser(userData)
+    setIsAuthenticated(true)
+    if (userData?.telegramId) {
+      setAnalyticsUser(String(userData.telegramId), {
+        telegramUsername: userData.telegramUsername || undefined
+      })
+    }
+    
+    // Initialize game state with user data
+    setGameState(prev => ({
+      ...prev,
+      coins: userData.coins,
+      tickets: userData.tickets || 0,
+      stars: userData.stars || 0,
+      currentLevel: userData.currentLevel,
+      completedLevels: userData.completedLevels || []
+    }))
+  }
+
+  const handleLogout = () => {
+    localStorage.removeItem('token')
+    localStorage.removeItem('user')
+    sessionStorage.removeItem('user')
+    setUser(null)
+    setIsAuthenticated(false)
+    setCurrentScreen('home')
+    setCurrentTab('home')
+  }
+
+  const showLevelSelect = () => {
+    setCurrentScreen('levelSelect')
+    setCurrentTab('home')
+    trackEvent('navigate_level_select')
+  }
+
+  const showDailyPuzzle = () => {
+    setCurrentScreen('dailyPuzzle')
+    setCurrentTab('home')
+    trackEvent('navigate_daily_puzzle')
+  }
+
+  const handleDailyPuzzleWin = (coinsWon) => {
+    setGameState(prev => ({
+      ...prev,
+      coins: prev.coins + coinsWon,
+      coinsWon: coinsWon,
+    }))
+    setCurrentScreen('win')
+    trackEvent('daily_puzzle_win', { coinsWon })
+    // Update cached stats
+    if (user) {
+      updateCachedUserStats({ coins: gameState.coins + coinsWon })
+    }
+  }
+
+  const handleDailyPuzzleLose = () => {
+    setCurrentScreen('fail')
+    trackEvent('daily_puzzle_lose')
+  }
+
+  const getRemainingRetrySeconds = (level) => {
+    const entry = retryCooldownRef.current?.[level]
+    if (!entry) return 0
+    const expiresAt = entry.lastRetryEventAt + entry.retryWaitSeconds * 1000
+    const remaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
+    return remaining
+  }
+
+  const updateRetryWaitSeconds = (level) => {
+    const now = Date.now()
+    const entry = retryCooldownRef.current?.[level]
+    const elapsed = entry ? now - entry.lastRetryEventAt : Number.POSITIVE_INFINITY
+    const nextSeconds = (!entry || elapsed >= retryWaitResetMs)
+      ? baseRetryWaitSeconds
+      : entry.retryWaitSeconds + retryWaitStepSeconds
+
+    const nextMap = {
+      ...retryCooldownRef.current,
+      [level]: {
+        lastRetryEventAt: now,
+        retryWaitSeconds: Math.max(baseRetryWaitSeconds, nextSeconds)
+      }
+    }
+
+    setRetryCooldownByLevel(nextMap)
+    setRetryWaitSeconds(Math.max(baseRetryWaitSeconds, nextSeconds))
+    setActiveRetryLevel(level)
+
+    try {
+      localStorage.setItem(retryStateKey, JSON.stringify(nextMap))
+    } catch (error) {
+      console.error('Failed to persist retry cooldown state:', error)
+    }
+  }
+
+  const clearRetryCooldownForLevel = (level) => {
+    if (!level) return
+    if (!retryCooldownRef.current?.[level]) return
+
+    const nextMap = { ...retryCooldownRef.current }
+    delete nextMap[level]
+
+    setRetryCooldownByLevel(nextMap)
+    if (activeRetryLevel === level) {
+      setActiveRetryLevel(null)
+      setRetryWaitSeconds(baseRetryWaitSeconds)
+    }
+
+    try {
+      localStorage.setItem(retryStateKey, JSON.stringify(nextMap))
+    } catch (error) {
+      console.error('Failed to persist retry cooldown state:', error)
+    }
+  }
+
+  const handleCoinsChange = (newCoins) => {
+    setGameState(prev => ({
+      ...prev,
+      coins: newCoins
+    }))
+    // Update cached stats
+    if (user) {
+      updateCachedUserStats({ coins: newCoins })
+    }
+  }
+
+  const startGame = (level, { isRetry = false, clearCooldown = false } = {}) => {
+    if (!isRetry) {
+      const remaining = getRemainingRetrySeconds(level)
+      if (remaining > 0) {
+        setRetryWaitSeconds(remaining)
+        setActiveRetryLevel(level)
+        setGameState(prev => ({
+          ...prev,
+          currentLevel: level
+        }))
+        setCurrentScreen('fail')
+        setCurrentTab('home')
+        trackEvent('retry_cooldown_gate', { level, remainingSeconds: remaining })
+        return
+      }
+    }
+
+    let puzzle
+    if (puzzleCache[level]) {
+      puzzle = puzzleCache[level]
+    } else {
+      puzzle = generatePuzzle(level)
+      setPuzzleCache(prev => ({
+        ...prev,
+        [level]: puzzle
+      }))
+    }
+
+    setGameState(prev => ({
+      ...prev,
+      grid: puzzle.grid.map(row => [...row]),
+      target: puzzle.target,
+      currentLevel: level,
+      moveCount: 0,
+      selectedRow: null,
+      selectedCol: null,
+      selectedType: null,
+      undoAvailable: false,
+    }))
+    if (!isRetry) {
+      setGameRetryCount(0)
+    }
+    setActiveRetryLevel(null)
+    if (clearCooldown) {
+      clearRetryCooldownForLevel(level)
+    }
+    setCurrentScreen('game')
+    setCurrentTab('home')
+    trackEvent('level_start', { level, isRetry })
+  }
+
+  const handleWin = async () => {
+    const coinsWon = gameConfig.rewards.gameWinCoins
+    const level = gameState.currentLevel
+
+    // Send game completion to backend for verification and update
+    try {
+      const response = await userAPI.completeGame({
+        level: level,
+        moves: gameState.moveCount,
+        targetReached: true,
+        gridState: gameState.grid,
+        coinsEarned: coinsWon
+      })
+
+      if (response.data.success) {
+        // Update local state
+        const newCompletedLevels = response.data.completedLevels
+        const newCoins = response.data.coins
+        const nextLevel = response.data.currentLevel
+
+        setGameState(prev => ({
+          ...prev,
+          coins: newCoins,
+          tickets: response.data.tickets || prev.tickets,
+          stars: response.data.stars || prev.stars,
+          completedLevels: newCompletedLevels,
+          currentLevel: nextLevel,
+          coinsWon: coinsWon,
+        }))
+        setGameRetryCount(0)
+
+        // Update cache
+        if (user) {
+          updateCachedUserStats({
+            coins: newCoins,
+            tickets: response.data.tickets,
+            stars: response.data.stars,
+            currentLevel: nextLevel,
+            completedLevels: newCompletedLevels
+          })
+        }
+
+        clearRetryCooldownForLevel(level)
+
+        setCurrentScreen('win')
+        trackEvent('level_win', { level, coinsWon })
+      }
+    } catch (error) {
+      console.error('Error recording game completion:', error)
+      // Fallback to local update if backend fails
+      const newCompletedLevels = gameState.completedLevels.includes(level)
+        ? gameState.completedLevels
+        : [...gameState.completedLevels, level]
+      const nextLevel = level + 1
+      const newCoins = gameState.coins + coinsWon
+
+      setGameState(prev => ({
+        ...prev,
+        coins: newCoins,
+        completedLevels: newCompletedLevels,
+        currentLevel: nextLevel,
+        coinsWon: coinsWon,
+      }))
+      setGameRetryCount(0)
+
+      if (user) {
+        updateCachedUserStats({
+          coins: newCoins,
+          currentLevel: nextLevel,
+          completedLevels: newCompletedLevels
+        })
+      }
+
+      clearRetryCooldownForLevel(level)
+
+      setCurrentScreen('win')
+      trackEvent('level_win', { level, coinsWon })
+    }
+  }
+
+  const handleLose = () => {
+    updateRetryWaitSeconds(gameState.currentLevel)
+    setCurrentScreen('fail')
+    trackEvent('level_lose', { level: gameState.currentLevel })
+  }
+
+  const handleTimeout = () => {
+    updateRetryWaitSeconds(gameState.currentLevel)
+    trackEvent('level_timeout', { level: gameState.currentLevel })
+  }
+
+  const handleNextPuzzle = () => {
+    trackEvent('next_puzzle', { level: gameState.currentLevel })
+    startGame(gameState.currentLevel)
+  }
+
+  const handleRetry = ({ clearCooldown = false, source = 'free' } = {}) => {
+    const level = activeRetryLevel ?? gameState.currentLevel
+    setGameRetryCount(1)
+    startGame(level, { isRetry: true, clearCooldown })
+    if (source === 'free') {
+      trackEvent('retry_free', { level })
+    }
+  }
+
+  const handleSkipWaitWithCoins = async () => {
+    const cost = gameConfig.costs.retrySkipCoinCost
+    if (gameState.coins < cost) {
+      alert('Not enough coins to skip the wait')
+      return false
+    }
+
+    try {
+      const response = await userAPI.updateCoins(cost, 'subtract')
+      if (response.data?.coins !== undefined) {
+        handleCoinsChange(response.data.coins)
+      } else {
+        handleCoinsChange(gameState.coins - cost)
+      }
+      trackEvent('retry_coin', {
+        level: activeRetryLevel ?? gameState.currentLevel,
+        cost
+      })
+      handleRetry({ clearCooldown: true, source: 'coin' })
+      return true
+    } catch (error) {
+      console.error('Failed to spend coins:', error)
+      alert('Failed to spend coins. Please try again.')
+      return false
+    }
+  }
+
+  const handleSkipWaitWithAd = async () => {
+    try {
+      await showInterstitialAd()
+      trackEvent('retry_ad', {
+        level: activeRetryLevel ?? gameState.currentLevel
+      })
+      handleRetry({ clearCooldown: true, source: 'ad' })
+    } catch (error) {
+      console.error('Ad failed to show:', error)
+      alert('Ad failed to load. Please try again.')
+    }
+  }
+
+  const handleGoHome = () => {
+    setCurrentScreen('home')
+    setCurrentTab('home')
+  }
+
+  const handleGoBackToLevelSelect = () => {
+    setCurrentScreen('levelSelect')
+  }
+
+  const handleTabChange = (tab) => {
+    if (tab === 'tasks') {
+      setCurrentScreen('tasks')
+      setCurrentTab('tasks')
+    } else {
+      setCurrentTab(tab)
+      setCurrentScreen('home')
+    }
+  }
+
+  const showTasks = () => {
+    setCurrentScreen('tasks')
+    setCurrentTab('home')
+  }
+
+  // Show loading screen
+  if (loading) {
+    return (
+      <div className="w-full h-[100vh] bg-gradient-to-b from-[#0d1b14] to-[#0a0f0c] flex items-center justify-center">
+        <div className="text-center text-white">
+          <div className="animate-spin mb-4">
+            <span className="material-symbols-outlined text-5xl">sports_esports</span>
+          </div>
+          <p className="text-lg font-semibold">Loading...</p>
+        </div>
+      </div>
+    )
+  }
+
+  // Show login screen if not authenticated
+  if (!isAuthenticated) {
+    return (
+      <TelegramLoginScreen 
+        onLoginSuccess={handleLoginSuccess}
+        onLoginError={(error) => console.error('Login error:', error)}
+      />
+    )
+  }
+
+  // Main app
+  return (
+    <div className="w-full h-[100vh] overflow-hidden bg-background-light dark:bg-background-dark">
+      <div className="w-full h-full overflow-hidden">
+        {currentScreen === 'tasks' && (
+          <TasksScreen
+            onBack={handleGoHome}
+            coins={gameState.coins}
+            onCoinsChange={(newCoins) => handleCoinsChange(newCoins)}
+            user={user}
+            config={gameConfig}
+          />
+        )}
+        {currentScreen === 'dailyPuzzle' && (
+          <DailyPuzzleScreen
+            onBack={handleGoHome}
+            onWin={handleDailyPuzzleWin}
+            onLose={handleDailyPuzzleLose}
+            coins={gameState.coins}
+            onCoinsChange={handleCoinsChange}
+            config={gameConfig}
+          />
+        )}
+        {currentScreen === 'levelSelect' && (
+          <LevelSelectScreen
+            completedLevels={gameState.completedLevels}
+            currentLevel={gameState.currentLevel}
+            onLevelSelect={startGame}
+            onGoBack={handleGoHome}
+          />
+        )}
+        {currentScreen === 'game' && (
+          <GameScreen
+            key={`${gameState.currentLevel}-${gameState.grid.length}`}
+            gameState={gameState}
+            setGameState={setGameState}
+            onWin={handleWin}
+            onLose={handleLose}
+            onGoHome={handleGoBackToLevelSelect}
+            onRetry={handleRetry}
+            onTimeout={handleTimeout}
+            onTimeoutRetryWithCoins={handleSkipWaitWithCoins}
+            coins={gameState.coins}
+            retryCoinCost={gameConfig.costs.retrySkipCoinCost}
+            config={gameConfig}
+          />
+        )}
+        {currentScreen === 'win' && (
+          <WinScreen 
+            onNextClick={handleNextPuzzle}
+            level={gameState.currentLevel - 1}
+            coinsWon={gameState.coinsWon}
+          />
+        )}
+        {currentScreen === 'fail' && (
+          <FailScreen
+            coins={gameState.coins}
+            onRetryClick={handleRetry}
+            onGoHomeClick={handleGoBackToLevelSelect}
+            retryWaitSeconds={retryWaitSeconds}
+            retryCoinCost={gameConfig.costs.retrySkipCoinCost}
+            canRetry
+            onSkipWaitWithAd={handleSkipWaitWithAd}
+            onSkipWaitWithCoins={handleSkipWaitWithCoins}
+          />
+        )}
+        {currentScreen === 'adminPayouts' && (
+          <AdminPayoutsScreen
+            onBack={() => {
+              window.location.hash = ''
+              handleGoHome()
+            }}
+          />
+        )}
+        {currentScreen === 'home' && currentTab === 'home' && (
+          <HomeScreen 
+            onPlayClick={showLevelSelect} 
+            onDailyPuzzleClick={showDailyPuzzle}
+            coins={gameState.coins}
+            user={user}
+          />
+        )}
+        {currentScreen === 'home' && currentTab === 'leaderboard' && (
+          <LeaderboardScreen />
+        )}
+        {currentScreen === 'home' && currentTab === 'profile' && (
+          <ProfileScreen 
+            coins={gameState.coins} 
+            user={user}
+            onLogoutClick={handleLogout}
+            config={gameConfig}
+          />
+        )}
+      </div>
+
+      {(currentScreen === 'home' || currentScreen === 'tasks') && (
+        <BottomNav currentTab={currentTab} onTabChange={handleTabChange} />
+      )}
+    </div>
+  )
+}
+
+export default App
+
+

@@ -1,0 +1,167 @@
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+
+const userSchema = new mongoose.Schema({
+  // Telegram Mini App Auth
+  telegramId: {
+    type: String,
+    unique: true,
+    sparse: true,
+    required: true
+  },
+  telegramUsername: {
+    type: String,
+    sparse: true
+  },
+  telegramFirstName: String,
+  telegramLastName: String,
+  telegramPhotoUrl: String,
+  telegramLanguageCode: String,
+  
+  // Legacy auth (if needed)
+  username: {
+    type: String,
+    unique: true,
+    sparse: true,
+    trim: true,
+    minlength: 3,
+    maxlength: 20
+  },
+  email: {
+    type: String,
+    unique: true,
+    sparse: true,
+    lowercase: true,
+    trim: true
+  },
+  password: {
+    type: String,
+    minlength: 6,
+    sparse: true
+  },
+  
+  // Game Data
+  coins: {
+    type: Number,
+    default: 150
+  },
+  tickets: {
+    type: Number,
+    default: 0
+  },
+  stars: {
+    type: Number,
+    default: 0
+  },
+  completedLevels: [{
+    type: Number
+  }],
+  currentLevel: {
+    type: Number,
+    default: 1
+  },
+  level: {
+    type: Number,
+    default: 1
+  },
+  totalGamesPlayed: {
+    type: Number,
+    default: 0
+  },
+  totalWins: {
+    type: Number,
+    default: 0
+  },
+  totalLosses: {
+    type: Number,
+    default: 0
+  },
+  dailyPuzzleStats: {
+    totalPlayed: { type: Number, default: 0 },
+    totalSolved: { type: Number, default: 0 },
+    currentStreak: { type: Number, default: 0 },
+    bestStreak: { type: Number, default: 0 },
+    lastSolvedDate: Date
+  },
+  
+  // Tasks Tracking
+  completedTasks: [{
+    taskId: mongoose.Schema.Types.ObjectId,
+    completedAt: { type: Date, default: Date.now },
+    reward: Number
+  }],
+
+  // Ad Task Tracking (daily reset)
+  adTaskStats: {
+    dailyCount: { type: Number, default: 0 },
+    lastResetDate: Date
+  },
+
+  // Referral System
+  referralCode: {
+    type: String,
+    unique: true,
+    sparse: true
+  },
+  referredBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  },
+  referrals: [{
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    referredAt: { type: Date, default: Date.now }
+  }],
+  referralStats: {
+    totalReferrals: { type: Number, default: 0 },
+    totalRewards: { type: Number, default: 0 }
+  },
+  
+  // Profile Settings
+  authMethod: {
+    type: String,
+    enum: ['telegram', 'email', 'guest'],
+    default: 'telegram'
+  },
+  createdAt: {
+    type: Date,
+    default: Date.now
+  },
+  lastLoginAt: {
+    type: Date,
+    default: Date.now
+  },
+  lastActiveAt: {
+    type: Date,
+    default: Date.now
+  }
+}, {
+  timestamps: true
+});
+
+// Indexes for Telegram ID
+userSchema.index({ telegramId: 1 });
+
+// Hash password before saving (only for legacy auth)
+userSchema.pre('save', async function(next) {
+  if (this.currentLevel && this.level !== this.currentLevel) {
+    this.level = this.currentLevel;
+  }
+
+  if (!this.isModified('password') || !this.password) {
+    return next();
+  }
+  
+  const salt = await bcrypt.genSalt(10);
+  this.password = await bcrypt.hash(this.password, salt);
+  next();
+});
+
+// Method to compare password (legacy)
+userSchema.methods.comparePassword = async function(candidatePassword) {
+  if (!this.password) return false;
+  return await bcrypt.compare(candidatePassword, this.password);
+};
+
+const User = mongoose.model('User', userSchema);
+
+export default User;

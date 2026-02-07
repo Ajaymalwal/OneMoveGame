@@ -1,0 +1,110 @@
+import express from 'express';
+import Task from '../models/Task.js';
+import { protect } from '../middleware/auth.js';
+
+const router = express.Router();
+
+/**
+ * @route   GET /api/tasks
+ * @desc    Get all active tasks
+ * @access  Public
+ */
+router.get('/', async (req, res) => {
+  try {
+    const tasks = await Task.find({ isActive: true }).sort({ order: 1 });
+    res.json(tasks);
+  } catch (error) {
+    console.error('Get tasks error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   POST /api/tasks
+ * @desc    Create a new task (Admin)
+ * @access  Private - Admin only
+ */
+router.post('/', protect, async (req, res) => {
+  try {
+    const { title, description, type, reward, channelUsername, groupUsername, miniappUrl, videoUrl, order } = req.body;
+
+    // Validate required fields
+    if (!title || !type || !reward) {
+      return res.status(400).json({ message: 'Title, type, and reward are required' });
+    }
+
+    const task = await Task.create({
+      title,
+      description,
+      type,
+      reward,
+      channelUsername,
+      groupUsername,
+      miniappUrl,
+      videoUrl,
+      order: order || 0
+    });
+
+    res.status(201).json(task);
+  } catch (error) {
+    console.error('Create task error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   PUT /api/tasks/:id
+ * @desc    Update a task (Admin)
+ * @access  Private - Admin only
+ */
+router.put('/:id', protect, async (req, res) => {
+  try {
+    const { title, description, type, reward, channelUsername, groupUsername, miniappUrl, videoUrl, order, isActive } = req.body;
+
+    let task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({ message: 'Task not found' });
+    }
+
+    task.title = title || task.title;
+    task.description = description || task.description;
+    task.type = type || task.type;
+    task.reward = reward || task.reward;
+    task.channelUsername = channelUsername || task.channelUsername;
+    task.groupUsername = groupUsername || task.groupUsername;
+    task.miniappUrl = miniappUrl || task.miniappUrl;
+    task.videoUrl = videoUrl || task.videoUrl;
+    task.order = order !== undefined ? order : task.order;
+    task.isActive = isActive !== undefined ? isActive : task.isActive;
+
+    await task.save();
+
+    res.json(task);
+  } catch (error) {
+    console.error('Update task error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   DELETE /api/tasks/:id
+ * @desc    Delete a task (Admin)
+ * @access  Private - Admin only
+ */
+router.delete('/:id', protect, async (req, res) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) {
+      return res.status(404).json({ message: 'Task not found' });
+    }
+
+    await Task.findByIdAndDelete(req.params.id);
+
+    res.json({ message: 'Task deleted' });
+  } catch (error) {
+    console.error('Delete task error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+export default router;

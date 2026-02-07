@@ -1,0 +1,131 @@
+import axios from 'axios';
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+// Create axios instance
+const api = axios.create({
+  baseURL: API_URL,
+  headers: {
+    'Content-Type': 'application/json'
+  }
+});
+
+// Add token to requests
+api.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => {
+    return Promise.reject(error);
+  }
+);
+
+// Handle response errors
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      // Token expired or invalid
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      sessionStorage.removeItem('user');
+      window.location.href = '/';
+    }
+    return Promise.reject(error);
+  }
+);
+
+// Authentication APIs
+export const authAPI = {
+  // Telegram Mini App Authentication
+  telegramAuth: (initData) => api.post('/auth/telegram', { initData }),
+  getTelegramTestData: (userId) => api.post('/auth/telegram/test', { userId }),
+  
+  // Legacy authentication
+  register: (userData) => api.post('/auth/register', userData),
+  login: (credentials) => api.post('/auth/login', credentials),
+  guest: () => api.post('/auth/guest')
+};
+
+// Daily Puzzle APIs
+export const dailyPuzzleAPI = {
+  getToday: () => api.get('/daily-puzzle/today'),
+  submit: (data) => api.post('/daily-puzzle/submit', data),
+  getLeaderboard: (date) => api.get('/daily-puzzle/leaderboard', { params: { date } }),
+  getStats: () => api.get('/daily-puzzle/stats')
+};
+
+// Game APIs
+export const gameAPI = {
+  getPuzzle: (mode = 'normal', level) => api.post('/game/puzzle', { mode, level }),
+  submitMove: (puzzleId, mode, move, timeToSolve) => api.post('/game/submit-move', {
+    puzzleId,
+    mode,
+    move,
+    timeToSolve
+  })
+};
+
+// User APIs
+export const userAPI = {
+  getProfile: () => api.get('/user/profile'),
+  updateCoins: (amount, operation) => api.put('/user/coins', { amount, operation }),
+  updateProgress: (data) => api.post('/user/progress', data),
+  getStats: () => api.get('/user/stats'),
+  
+  // Game and Puzzle Completion
+  completeGame: (gameData) => api.post('/user/game-completion', gameData),
+  completePuzzle: (puzzleData) => api.post('/user/puzzle-completion', puzzleData),
+  
+  // Tasks
+  getTasks: () => api.get('/user/tasks'),
+  completeTask: (taskId) => api.post('/user/complete-task', { taskId }),
+  getCompletedTasks: () => api.get('/user/completed-tasks'),
+
+  // Ad Tasks
+  claimAdTaskReward: () => api.post('/user/ad-task/reward'),
+
+  // Referrals
+  getReferralInfo: () => api.get('/user/referral'),
+  applyReferralCode: (code) => api.post('/user/referral/apply', { code }),
+
+  // Achievements
+  getAchievements: () => api.get('/user/achievements'),
+  checkAchievements: () => api.post('/user/achievements/check')
+};
+
+// Config APIs
+export const configAPI = {
+  getGameplay: () => api.get('/config/gameplay')
+};
+
+// Tasks APIs (Public)
+export const tasksAPI = {
+  getAll: () => api.get('/tasks'),
+  create: (taskData) => api.post('/tasks', taskData),
+  update: (taskId, taskData) => api.put(`/tasks/${taskId}`, taskData),
+  delete: (taskId) => api.delete(`/tasks/${taskId}`)
+};
+
+// Leaderboard APIs
+export const leaderboardAPI = {
+  getEligibility: () => api.get('/leaderboards/eligibility'),
+  getLeaderboard: (type, periodKey) => api.get(`/leaderboards/${type}`, { params: { periodKey } }),
+  enterLeaderboard: (type) => api.post(`/leaderboards/${type}/enter`),
+  getPayouts: ({ status = 'pending', page = 1, limit = 50, token } = {}) => api.get('/leaderboards/payouts', {
+    params: { status, page, limit },
+    headers: token ? { 'x-cron-token': token } : {}
+  }),
+  processPayouts: ({ limit = 25, token } = {}) => api.post('/leaderboards/payouts/process', {
+    limit
+  }, {
+    headers: token ? { 'x-cron-token': token } : {}
+  })
+};
+
+export default api;
+
