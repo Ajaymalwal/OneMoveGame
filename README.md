@@ -1,20 +1,43 @@
 # One Move Only - Game App
 
-A minimalist puzzle game built as a Telegram Mini App.
+A minimalist puzzle game built as a Telegram Mini App with a backend-authoritative rules engine.
+
+## Current Status (Feb 2026)
+
+- Backend-authoritative puzzle system is complete and documented
+- Telegram authentication flow is implemented (dev test login + production initData)
+- Daily puzzle backend flow is implemented (one-per-day enforced)
+- Frontend migration to backend-authoritative endpoints is in progress
+
+See [TASK_COMPLETE_SUMMARY.md](TASK_COMPLETE_SUMMARY.md) and [FRONTEND_MIGRATION_CHECKLIST.md](FRONTEND_MIGRATION_CHECKLIST.md) for details.
 
 ## Project Structure
 
 ```
+backend/
+├── routes/                   # API endpoints (game, daily puzzle, auth)
+├── models/                   # MongoDB models
+├── utils/                    # Shared puzzle logic, Telegram helpers
+└── server.js                 # Express server
+
 src/
 ├── components/
 │   ├── Grid.jsx              # 4x4 grid component
 │   └── screens/
 │       ├── HomeScreen.jsx    # Main menu
-│       ├── GameScreen.jsx    # Gameplay
+│       ├── GameScreen.jsx    # Gameplay (migration in progress)
+│       ├── DailyPuzzleScreen.jsx
+│       ├── LeaderboardScreen.jsx
+│       ├── ProfileScreen.jsx
+│       ├── TelegramLoginScreen.jsx
 │       ├── WinScreen.jsx     # Victory screen
 │       └── FailScreen.jsx    # Failure screen
+├── services/
+│   ├── api.js                # Backend API client
+│   └── telegram.js           # Telegram SDK wrapper
 ├── utils/
-│   └── gameLogic.js          # Core game logic
+│   ├── gameLogic.js          # Shared client-side helpers
+│   └── persistence.js        # Local cache helpers
 ├── App.jsx                   # Main app component
 ├── main.jsx                  # Entry point
 └── index.css                 # Global styles
@@ -22,13 +45,19 @@ src/
 
 ## Getting Started
 
-1. Install dependencies:
+1. Backend setup:
 ```bash
+cd backend
+cp .env.example .env
 npm install
+npm run dev
 ```
 
-2. Start development server:
+2. Frontend setup (new terminal):
 ```bash
+cd ..
+cp .env.example .env.local
+npm install
 npm run dev
 ```
 
@@ -36,6 +65,8 @@ npm run dev
 ```bash
 npm run build
 ```
+
+For full details, see [QUICK_START.md](QUICK_START.md).
 
 ## Technology Stack
 
@@ -55,23 +86,19 @@ npm run build
 
 ## Development Workflow
 
-1. ✅ Static grid rendering
-2. ✅ Row/column selection state
-3. ✅ Rotation logic
-4. ✅ Win condition check
-5. ✅ Move locking
-6. ⏳ Undo stack (stubs in place)
-7. ⏳ Coin system refinement
-8. ⏳ UI transitions polish
-9. ⏳ Daily puzzle logic
-10. ⏳ Leaderboard integration
+1. ✅ Backend-authoritative puzzle logic and APIs
+2. ✅ Telegram authentication (dev + production)
+3. ✅ Daily puzzle backend flow (one-per-day enforced)
+4. ✅ Leaderboard and rewards models/routes
+5. ⏳ Frontend migration to backend-authoritative endpoints
+6. ⏳ Undo flow connected to backend coin spend
+7. ⏳ UI transitions polish
+8. ⏳ End-to-end testing
 
 ## Next Steps
 
-1. Connect to Telegram Mini App SDK
-2. Implement proper state management (Context API or Zustand)
-3. Add undo functionality
-4. Integrate coin system
-5. Build backend APIs
-6. Add daily puzzle logic
-7. Implement leaderboard
+1. Complete frontend migration (GameScreen + DailyPuzzleScreen)
+2. Run backend + frontend integration tests
+3. Hook undo flow to backend coin spend
+4. Polish UI transitions and feedback
+5. Prepare production deployment
