@@ -138,8 +138,6 @@ const userSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Indexes for Telegram ID
-userSchema.index({ telegramId: 1 });
 
 // Hash password before saving (only for legacy auth)
 userSchema.pre('save', async function(next) {
