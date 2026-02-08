@@ -194,7 +194,7 @@ export const getPuzzleDebugInfo = (grid, target, level) => {
 
 // Generate number range based on difficulty level
 const getNumberRange = (level) => {
-  if (level <= 10) return { min: 1, max: 9 }
+  if (level <= 5) return { min: 1, max: 6 }
   if (level <= 20) return { min: 0, max: 12 }
   if (level <= 30) return { min: 0, max: 15 }
   return { min: 0, max: 20 }
@@ -202,8 +202,14 @@ const getNumberRange = (level) => {
 
 // Generate target based on difficulty level
 const generateTarget = (level) => {
+  if (level <= 5) {
+    const baseTarget = 10 + Math.floor((level - 1) / 2) * 2
+    const variance = Math.floor(Math.random() * 4) - 2
+    return Math.max(8, Math.min(20, baseTarget + variance))
+  }
+
   const baseTarget = 12 + Math.floor(level / 5) * 2
-  const variance = Math.floor(Math.random() * 6) - 3 // ±3 variance
+  const variance = Math.floor(Math.random() * 6) - 3
   return Math.max(10, Math.min(40, baseTarget + variance))
 }
 

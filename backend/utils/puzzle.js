@@ -120,13 +120,19 @@ export const validatePuzzle = (grid, target) => {
 };
 
 const getNumberRange = (level) => {
-  if (level <= 10) return { min: 1, max: 9 };
+  if (level <= 5) return { min: 1, max: 6 };
   if (level <= 20) return { min: 0, max: 12 };
   if (level <= 30) return { min: 0, max: 15 };
   return { min: 0, max: 20 };
 };
 
 const generateTarget = (level, randomFn) => {
+  if (level <= 5) {
+    const baseTarget = 10 + Math.floor((level - 1) / 2) * 2;
+    const variance = Math.floor(randomFn() * 4) - 2;
+    return Math.max(8, Math.min(20, baseTarget + variance));
+  }
+
   const baseTarget = 12 + Math.floor(level / 5) * 2;
   const variance = Math.floor(randomFn() * 6) - 3;
   return Math.max(10, Math.min(40, baseTarget + variance));

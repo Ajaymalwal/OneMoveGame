@@ -80,11 +80,11 @@ router.get('/leaderboards', (req, res) => {
 });
 
 /**
- * @route   GET /api/config/leaderboards
+ * @route   GET /api/config/leaderboards/eligibility
  * @desc    Get leaderboard eligibility configuration
  * @access  Public
  */
-router.get('/leaderboards', (req, res) => {
+router.get('/leaderboards/eligibility', (req, res) => {
   const config = {
     minLevels: {
       daily: getNumber(process.env.DAILY_LEADERBOARD_MIN_LEVEL, 3),

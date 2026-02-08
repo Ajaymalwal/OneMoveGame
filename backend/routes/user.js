@@ -110,8 +110,12 @@ router.put('/coins', protect, async (req, res) => {
  */
 router.post('/game-completion', protect, async (req, res) => {
   try {
-    const { level, moves, targetReached, gridState } = req.body;
-    const coinsEarned = getNumber(process.env.REWARD_GAME_WIN, 12);
+    const { level, moves, targetReached, gridState, hintUsed, solutionAdViewed } = req.body;
+    const baseReward = getNumber(process.env.REWARD_GAME_WIN, 12);
+    const hintPenalty = getNumber(process.env.REWARD_HINT_PENALTY, 5);
+    const coinsEarned = hintUsed && !solutionAdViewed
+      ? Math.max(0, baseReward - hintPenalty)
+      : baseReward;
 
     // Validate required fields
     if (!level || typeof targetReached !== 'boolean' || !gridState) {

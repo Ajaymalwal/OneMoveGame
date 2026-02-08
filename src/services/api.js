@@ -62,11 +62,12 @@ export const dailyPuzzleAPI = {
 // Game APIs
 export const gameAPI = {
   getPuzzle: (mode = 'normal', level) => api.post('/game/puzzle', { mode, level }),
-  submitMove: (puzzleId, mode, move, timeToSolve) => api.post('/game/submit-move', {
+  submitMove: (puzzleId, mode, move, timeToSolve, meta = {}) => api.post('/game/submit-move', {
     puzzleId,
     mode,
     move,
-    timeToSolve
+    timeToSolve,
+    ...meta
   })
 };
 
@@ -100,7 +101,9 @@ export const userAPI = {
 
 // Config APIs
 export const configAPI = {
-  getGameplay: () => api.get('/config/gameplay')
+  getGameplay: () => api.get('/config/gameplay'),
+  getLeaderboards: () => api.get('/config/leaderboards'),
+  getLeaderboardEligibility: () => api.get('/config/leaderboards/eligibility')
 };
 
 // Tasks APIs (Public)

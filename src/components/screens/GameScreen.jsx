@@ -11,7 +11,7 @@ import {
   validatePuzzle,
   generatePuzzle,
 } from '../../utils/gameLogic'
-import { showSmallAd } from '../../services/ads'
+import { showInterstitialAd, showSmallAd } from '../../services/ads'
 import { trackEvent } from '../../services/analytics'
 
 const GameScreen = ({
@@ -33,6 +33,7 @@ const GameScreen = ({
   const [helpStep, setHelpStep] = useState(0)
   const [puzzleValidation, setPuzzleValidation] = useState(null)
   const [isShuffling, setIsShuffling] = useState(false)
+  const [hintMessage, setHintMessage] = useState('')
   const [timeLeft, setTimeLeft] = useState(() => config?.timers?.gameTimeLimitSeconds ?? 60)
   const [timedOut, setTimedOut] = useState(false)
   const [isTimeoutRetrying, setIsTimeoutRetrying] = useState(false)
@@ -46,6 +47,7 @@ const GameScreen = ({
   useEffect(() => {
     const validation = validatePuzzle(gameState.grid, gameState.target)
     setPuzzleValidation(validation)
+    setHintMessage('')
     
     if (process.env.NODE_ENV === 'development') {
       console.log('🧪 PUZZLE VALIDATION CHECK:', {
@@ -64,6 +66,11 @@ const GameScreen = ({
       console.log('🎯 Target:', gameState.target)
     }
   }, [gameState.grid, gameState.target, gameState.currentLevel])
+
+  useEffect(() => {
+    if (!puzzleValidation || puzzleValidation.valid || isShuffling) return
+    handleShufflePuzzle()
+  }, [puzzleValidation, isShuffling])
 
   // Reset timer when component mounts or grid changes (new puzzle)
   useEffect(() => {
@@ -138,6 +145,7 @@ const GameScreen = ({
   const handleShufflePuzzle = async () => {
     trackEvent('game_shuffle', { level: gameState.currentLevel })
     setIsShuffling(true)
+    setPuzzleValidation(null)
     
     // Generate a new puzzle with same level and target
     const newPuzzle = generatePuzzle(gameState.currentLevel)
@@ -153,6 +161,40 @@ const GameScreen = ({
     }))
     
     setIsShuffling(false)
+  }
+
+  const getSolution = () => {
+    if (puzzleValidation?.solution) return puzzleValidation.solution
+    const validation = validatePuzzle(gameState.grid, gameState.target)
+    return validation?.solution || null
+  }
+
+  const handleHint = () => {
+    const solution = getSolution()
+    if (!solution) return
+    setGameState(prev => ({
+      ...prev,
+      hintUsed: true
+    }))
+    setHintMessage(`Hint: ${solution.type === 'row' ? 'Row' : 'Column'} contains the solution.`)
+  }
+
+  const handleShowSolution = async () => {
+    const solution = getSolution()
+    if (!solution) return
+    try {
+      await showInterstitialAd()
+      setGameState(prev => ({
+        ...prev,
+        solutionAdViewed: true
+      }))
+      const directionLabel = solution.direction?.toUpperCase() || ''
+      const indexLabel = Number.isInteger(solution.index) ? solution.index + 1 : ''
+      setHintMessage(`Solution: ${solution.type === 'row' ? 'Row' : 'Column'} ${indexLabel} ${directionLabel}`.trim())
+    } catch (error) {
+      console.error('Solution ad failed:', error)
+      alert('Ad failed to load. Please try again.')
+    }
   }
 
   const executeRotation = (direction) => {
@@ -276,41 +318,6 @@ const GameScreen = ({
       {/* Debug Overlay (dev only) */}
       <PuzzleDebugOverlay grid={gameState.grid} target={gameState.target} level={gameState.currentLevel} />
 
-      {/* Invalid Puzzle Alert Modal */}
-      {puzzleValidation && !puzzleValidation.valid && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center p-4 bg-black/40 dark:bg-black/60 backdrop-blur-sm">
-          <div className="bg-white dark:bg-surface-dark rounded-3xl p-8 max-w-xs shadow-2xl flex flex-col items-center text-center">
-            <div className="mb-6 w-16 h-16 rounded-full bg-red-500/20 dark:bg-red-500/10 flex items-center justify-center">
-              <span className="material-symbols-outlined text-4xl text-red-500">warning</span>
-            </div>
-            
-            <h2 className="text-2xl font-extrabold text-zinc-900 dark:text-white mb-3">
-              Grid Issue Detected
-            </h2>
-            
-            <p className="text-zinc-600 dark:text-zinc-400 mb-2">
-              <span className="font-bold">{puzzleValidation.reason}</span>
-            </p>
-            
-            <p className="text-sm text-zinc-500 dark:text-zinc-500 mb-6">
-              This puzzle needs to be reshuffled to ensure it has exactly one fair solution.
-            </p>
-
-            <button
-              onClick={handleShufflePuzzle}
-              disabled={isShuffling}
-              className="w-full py-4 px-6 bg-primary hover:bg-primary-dark disabled:opacity-50 disabled:cursor-not-allowed text-zinc-900 font-bold rounded-2xl transition-colors flex items-center justify-center gap-2"
-            >
-              <span className="material-symbols-outlined">shuffle</span>
-              {isShuffling ? 'Reshuffling...' : 'Reshuffle Grid'}
-            </button>
-
-            <p className="text-xs text-zinc-400 dark:text-zinc-600 mt-4">
-              Puzzles are automatically validated to ensure fairness
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Help Guide Modal */}
       {showHelpGuide && (
@@ -428,6 +435,31 @@ const GameScreen = ({
           {!gameState.selectedType && 'Choose row or column'}
         </p>
       </div>
+
+      {/* Hint Controls */}
+      {!moveExecuted && puzzleValidation?.valid && (
+        <div className="px-6 pb-2 flex flex-col items-center gap-2">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleHint}
+              className="px-4 py-2 rounded-xl bg-white dark:bg-surface-dark border border-zinc-200 dark:border-white/10 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:border-primary transition-colors"
+            >
+              Hint (reward -5)
+            </button>
+            <button
+              onClick={handleShowSolution}
+              className="px-4 py-2 rounded-xl bg-primary text-zinc-900 text-xs font-bold hover:bg-primary-dark transition-colors"
+            >
+              Show Solution (Ad)
+            </button>
+          </div>
+          {hintMessage && (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 text-center">
+              {hintMessage}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Row/Column Selection Buttons */}
       {!moveExecuted && !gameState.selectedType && puzzleValidation?.valid && (

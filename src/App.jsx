@@ -76,6 +76,8 @@ const App = () => {
     puzzleSource: 'local',
     puzzleStartedAt: null,
     lastMove: null,
+    hintUsed: false,
+    solutionAdViewed: false,
     coins: 150,
     tickets: 0,
     stars: 0,
@@ -163,7 +165,7 @@ const App = () => {
         if (token) {
           // Check for cached user data
           const cachedUser = getCachedUserData()
-          
+
           if (cachedUser) {
             setUser(cachedUser)
             setGameState(prev => ({
@@ -180,6 +182,32 @@ const App = () => {
               })
             }
             setIsAuthenticated(true)
+          }
+
+          // Refresh user profile from backend for latest level/avatar
+          try {
+            const profileResponse = await userAPI.getProfile()
+            const profile = profileResponse?.data
+            if (profile) {
+              saveUserData(profile)
+              setUser(profile)
+              setGameState(prev => ({
+                ...prev,
+                coins: profile.coins ?? prev.coins,
+                tickets: profile.tickets ?? prev.tickets,
+                stars: profile.stars ?? prev.stars,
+                currentLevel: profile.currentLevel ?? prev.currentLevel,
+                completedLevels: profile.completedLevels ?? prev.completedLevels
+              }))
+              if (profile.telegramId) {
+                setAnalyticsUser(String(profile.telegramId), {
+                  telegramUsername: profile.telegramUsername || undefined
+                })
+              }
+              setIsAuthenticated(true)
+            }
+          } catch (error) {
+            console.warn('Profile refresh failed:', error)
           }
         }
       } catch (error) {
@@ -221,6 +249,13 @@ const App = () => {
                   currentLevel: data.currentLevel ?? prev.currentLevel,
                   completedLevels: data.completedLevels ?? prev.completedLevels
                 }))
+
+                setUser(prev => (prev ? {
+                  ...prev,
+                  coins: data.coins ?? prev.coins,
+                  currentLevel: data.currentLevel ?? prev.currentLevel,
+                  completedLevels: data.completedLevels ?? prev.completedLevels
+                } : prev))
 
                 if (user) {
                   updateCachedUserStats({
@@ -475,6 +510,8 @@ const App = () => {
       puzzleSource,
       puzzleStartedAt: Date.now(),
       lastMove: null,
+      hintUsed: false,
+      solutionAdViewed: false,
       currentLevel: level,
       moveCount: 0,
       selectedRow: null,
@@ -506,7 +543,11 @@ const App = () => {
         gameState.puzzleId,
         gameState.puzzleMode || 'normal',
         gameState.lastMove,
-        timeToSolve
+        timeToSolve,
+        {
+          hintUsed: gameState.hintUsed,
+          solutionAdViewed: gameState.solutionAdViewed
+        }
       )
       return response.data
     } catch (error) {
@@ -516,7 +557,8 @@ const App = () => {
   }
 
   const handleWin = async () => {
-    const coinsWon = gameConfig.rewards.gameWinCoins
+    const hintPenalty = gameState.hintUsed && !gameState.solutionAdViewed ? 5 : 0
+    const coinsWon = Math.max(0, gameConfig.rewards.gameWinCoins - hintPenalty)
     const level = gameState.currentLevel
 
     const serverResult = await submitMoveToBackend()
@@ -606,7 +648,9 @@ const App = () => {
         level: level,
         moves: gameState.moveCount,
         targetReached: true,
-        gridState: gameState.grid
+        gridState: gameState.grid,
+        hintUsed: gameState.hintUsed,
+        solutionAdViewed: gameState.solutionAdViewed
       })
       // Fallback to local update if backend fails
       const newCompletedLevels = gameState.completedLevels.includes(level)

@@ -54,9 +54,15 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
         localStorage.setItem('user', JSON.stringify({
           _id: user._id,
           telegramId: user.telegramId,
+          telegramUsername: user.telegramUsername,
           telegramFirstName: user.telegramFirstName,
+          telegramPhotoUrl: user.telegramPhotoUrl,
+          username: user.username,
           coins: user.coins,
-          currentLevel: user.currentLevel
+          tickets: user.tickets,
+          stars: user.stars,
+          currentLevel: user.currentLevel,
+          completedLevels: user.completedLevels
         }))
         
         // Store full user data in sessionStorage (temporary)
@@ -127,9 +133,15 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
         localStorage.setItem('user', JSON.stringify({
           _id: user._id,
           telegramId: user.telegramId,
+          telegramUsername: user.telegramUsername,
           telegramFirstName: user.telegramFirstName,
+          telegramPhotoUrl: user.telegramPhotoUrl,
+          username: user.username,
           coins: user.coins,
-          currentLevel: user.currentLevel
+          tickets: user.tickets,
+          stars: user.stars,
+          currentLevel: user.currentLevel,
+          completedLevels: user.completedLevels
         }))
         sessionStorage.setItem('user', JSON.stringify(user))
         

@@ -16,6 +16,7 @@ const getNumber = (value, fallback) => {
 };
 
 const NORMAL_WIN_REWARD = getNumber(process.env.REWARD_GAME_WIN, 12);
+const HINT_PENALTY = getNumber(process.env.REWARD_HINT_PENALTY, 5);
 
 const getTodayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
@@ -111,7 +112,7 @@ router.post('/puzzle', protect, async (req, res) => {
  */
 router.post('/submit-move', protect, async (req, res) => {
   try {
-    const { puzzleId, mode, move, timeToSolve } = req.body;
+    const { puzzleId, mode, move, timeToSolve, hintUsed, solutionAdViewed } = req.body;
 
     if (!puzzleId || !mode || !move) {
       return res.status(400).json({ message: 'Missing required fields' });
@@ -150,7 +151,10 @@ router.post('/submit-move', protect, async (req, res) => {
 
     // Get the user
     const user = await User.findById(req.user._id);
-    const coinsDelta = isWin ? NORMAL_WIN_REWARD : 0;
+    let coinsDelta = isWin ? NORMAL_WIN_REWARD : 0;
+    if (isWin && hintUsed && !solutionAdViewed) {
+      coinsDelta = Math.max(0, coinsDelta - HINT_PENALTY);
+    }
 
     user.coins += coinsDelta;
     user.totalGamesPlayed += 1;
