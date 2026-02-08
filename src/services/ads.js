@@ -2,12 +2,7 @@ const DEFAULT_AD_DELAY_MS = 800;
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-const getMonetagFunctionForType = (type) => {
-  if (type === 'rewarded') return import.meta.env.VITE_MONETAG_REWARDED_SDK_FUNCTION;
-  if (type === 'interstitial') return import.meta.env.VITE_MONETAG_INTERSTITIAL_SDK_FUNCTION;
-  if (type === 'small') return import.meta.env.VITE_MONETAG_SMALL_SDK_FUNCTION;
-  return import.meta.env.VITE_MONETAG_SDK_FUNCTION;
-};
+const getMonetagFunctionForType = () => 'show_10581038';
 
 export const showAd = async ({ type = 'rewarded', sdkFunction } = {}) => {
   const resolvedFunction = sdkFunction || getMonetagFunctionForType(type);
@@ -15,6 +10,10 @@ export const showAd = async ({ type = 'rewarded', sdkFunction } = {}) => {
 
   if (typeof monetagFn === 'function') {
     return monetagFn();
+  }
+
+  if (!import.meta.env.DEV) {
+    throw new Error('Monetag SDK function is not configured or unavailable');
   }
 
   // Placeholder implementation for development/testing
