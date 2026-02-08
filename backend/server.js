@@ -1,6 +1,8 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import pino from 'pino';
+import pinoHttp from 'pino-http';
 import connectDB from './config/db.js';
 
 // Routes
@@ -18,18 +20,20 @@ dotenv.config();
 // Connect to MongoDB
 connectDB();
 
+const logger = pino({
+  level: process.env.LOG_LEVEL || 'info',
+  base: {
+    service: 'one-move-game-backend'
+  }
+});
+
 const app = express();
 
 // Middleware
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-// Request logging middleware
-app.use((req, res, next) => {
-  console.log(`${req.method} ${req.path}`);
-  next();
-});
+app.use(pinoHttp({ logger }));
 
 // Health check
 app.get('/health', (req, res) => {
@@ -56,7 +60,7 @@ app.use((req, res) => {
 
 // Error handler
 app.use((err, req, res, next) => {
-  console.error('Error:', err);
+  req.log.error({ err }, 'Unhandled error');
   res.status(err.status || 500).json({
     message: err.message || 'Internal server error',
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
@@ -66,42 +70,38 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 5000;
 
 const server = app.listen(PORT, () => {
-  console.log(`
-  ╔════════════════════════════════════════╗
-  ║   🎮 One Move Game Backend Server    ║
-  ╠════════════════════════════════════════╣
-  ║  Server: http://localhost:${PORT}       ║
-  ║  Health: http://localhost:${PORT}/health║
-  ║  Environment: ${process.env.NODE_ENV || 'development'}             ║
-  ╚════════════════════════════════════════╝
-  `);
+  logger.info({
+    port: PORT,
+    env: process.env.NODE_ENV || 'development',
+    serverUrl: `http://localhost:${PORT}`,
+    healthUrl: `http://localhost:${PORT}/health`
+  }, 'Server started');
 });
 
 // Handle server errors
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {
-    console.error(`❌ Error: Port ${PORT} is already in use`);
-    console.error(`   Try: netstat -ano | findstr :${PORT}`);
+    logger.error({ err: error, port: PORT }, 'Port already in use');
     process.exit(1);
   } else {
-    console.error('❌ Server error:', error);
+    logger.error({ err: error }, 'Server error');
     process.exit(1);
   }
 });
 
 // Graceful shutdown
 process.on('SIGINT', () => {
-  console.log('\n\n👋 Shutting down gracefully...');
+  logger.info('Shutting down gracefully');
   server.close(() => {
-    console.log('✅ Server closed');
+    logger.info('Server closed');
     process.exit(0);
   });
 });
 
 process.on('SIGTERM', () => {
-  console.log('\n\n👋 Shutting down gracefully...');
+  logger.info('Shutting down gracefully');
   server.close(() => {
-    console.log('✅ Server closed');
+    logger.info('Server closed');
     process.exit(0);
   });
 });
