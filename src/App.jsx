@@ -13,7 +13,7 @@ import AdminPayoutsScreen from './components/screens/AdminPayoutsScreen'
 import BottomNav from './components/BottomNav'
 import { generatePuzzle } from './utils/gameLogic'
 import { getCachedUserData, saveUserData, updateCachedUserStats } from './utils/persistence'
-import { configAPI, userAPI } from './services/api'
+import { configAPI, gameAPI, userAPI } from './services/api'
 import { showInterstitialAd } from './services/ads'
 import { initAnalytics, setAnalyticsUser, trackEvent, trackScreen } from './services/analytics'
 
@@ -61,6 +61,11 @@ const App = () => {
   const [gameState, setGameState] = useState({
     grid: [],
     target: 0,
+    puzzleId: null,
+    puzzleMode: 'normal',
+    puzzleSource: 'local',
+    puzzleStartedAt: null,
+    lastMove: null,
     coins: 150,
     tickets: 0,
     stars: 0,
@@ -306,7 +311,7 @@ const App = () => {
     }
   }
 
-  const startGame = (level, { isRetry = false, clearCooldown = false } = {}) => {
+  const startGame = async (level, { isRetry = false, clearCooldown = false } = {}) => {
     if (!isRetry) {
       const remaining = getRemainingRetrySeconds(level)
       if (remaining > 0) {
@@ -324,20 +329,39 @@ const App = () => {
     }
 
     let puzzle
-    if (puzzleCache[level]) {
-      puzzle = puzzleCache[level]
-    } else {
-      puzzle = generatePuzzle(level)
-      setPuzzleCache(prev => ({
-        ...prev,
-        [level]: puzzle
-      }))
+    let puzzleId = null
+    let puzzleMode = 'normal'
+    let puzzleSource = 'server'
+
+    try {
+      const response = await gameAPI.getPuzzle('normal', level)
+      const data = response.data
+      puzzle = { grid: data.grid, target: data.target }
+      puzzleId = data.puzzleId
+      puzzleMode = data.mode || 'normal'
+    } catch (error) {
+      console.warn('Falling back to local puzzle generation:', error)
+      puzzleSource = 'local'
+      if (puzzleCache[level]) {
+        puzzle = puzzleCache[level]
+      } else {
+        puzzle = generatePuzzle(level)
+        setPuzzleCache(prev => ({
+          ...prev,
+          [level]: puzzle
+        }))
+      }
     }
 
     setGameState(prev => ({
       ...prev,
       grid: puzzle.grid.map(row => [...row]),
       target: puzzle.target,
+      puzzleId,
+      puzzleMode,
+      puzzleSource,
+      puzzleStartedAt: Date.now(),
+      lastMove: null,
       currentLevel: level,
       moveCount: 0,
       selectedRow: null,
@@ -354,12 +378,71 @@ const App = () => {
     }
     setCurrentScreen('game')
     setCurrentTab('home')
-    trackEvent('level_start', { level, isRetry })
+    trackEvent('level_start', { level, isRetry, source: puzzleSource })
+  }
+
+  const submitMoveToBackend = async () => {
+    if (!gameState.puzzleId || !gameState.lastMove) return null
+
+    const timeToSolve = gameState.puzzleStartedAt
+      ? Date.now() - gameState.puzzleStartedAt
+      : undefined
+
+    try {
+      const response = await gameAPI.submitMove(
+        gameState.puzzleId,
+        gameState.puzzleMode || 'normal',
+        gameState.lastMove,
+        timeToSolve
+      )
+      return response.data
+    } catch (error) {
+      console.error('Error submitting move:', error)
+      return null
+    }
   }
 
   const handleWin = async () => {
     const coinsWon = gameConfig.rewards.gameWinCoins
     const level = gameState.currentLevel
+
+    const serverResult = await submitMoveToBackend()
+    if (serverResult) {
+      const resolvedWin = Boolean(serverResult.won)
+      const newCoins = serverResult.newCoins ?? gameState.coins
+      const newCompletedLevels = serverResult.completedLevels ?? gameState.completedLevels
+      const nextLevel = serverResult.currentLevel ?? (resolvedWin ? level + 1 : level)
+      const earnedCoins = serverResult.coinsEarned ?? (resolvedWin ? coinsWon : 0)
+
+      setGameState(prev => ({
+        ...prev,
+        coins: newCoins,
+        completedLevels: newCompletedLevels,
+        currentLevel: nextLevel,
+        coinsWon: earnedCoins
+      }))
+
+      if (user) {
+        updateCachedUserStats({
+          coins: newCoins,
+          currentLevel: nextLevel,
+          completedLevels: newCompletedLevels
+        })
+      }
+
+      if (resolvedWin) {
+        setGameRetryCount(0)
+        clearRetryCooldownForLevel(level)
+        setCurrentScreen('win')
+        trackEvent('level_win', { level, coinsWon: earnedCoins })
+      } else {
+        updateRetryWaitSeconds(level)
+        setCurrentScreen('fail')
+        trackEvent('level_lose', { level })
+      }
+
+      return
+    }
 
     // Send game completion to backend for verification and update
     try {
@@ -437,10 +520,50 @@ const App = () => {
     }
   }
 
-  const handleLose = () => {
-    updateRetryWaitSeconds(gameState.currentLevel)
+  const handleLose = async () => {
+    const level = gameState.currentLevel
+
+    const serverResult = await submitMoveToBackend()
+    if (serverResult) {
+      const resolvedWin = Boolean(serverResult.won)
+      const newCoins = serverResult.newCoins ?? gameState.coins
+      const newCompletedLevels = serverResult.completedLevels ?? gameState.completedLevels
+      const nextLevel = serverResult.currentLevel ?? level
+      const earnedCoins = serverResult.coinsEarned ?? 0
+
+      setGameState(prev => ({
+        ...prev,
+        coins: newCoins,
+        completedLevels: newCompletedLevels,
+        currentLevel: nextLevel,
+        coinsWon: earnedCoins
+      }))
+
+      if (user) {
+        updateCachedUserStats({
+          coins: newCoins,
+          currentLevel: nextLevel,
+          completedLevels: newCompletedLevels
+        })
+      }
+
+      if (resolvedWin) {
+        setGameRetryCount(0)
+        clearRetryCooldownForLevel(level)
+        setCurrentScreen('win')
+        trackEvent('level_win', { level, coinsWon: earnedCoins })
+      } else {
+        updateRetryWaitSeconds(level)
+        setCurrentScreen('fail')
+        trackEvent('level_lose', { level })
+      }
+
+      return
+    }
+
+    updateRetryWaitSeconds(level)
     setCurrentScreen('fail')
-    trackEvent('level_lose', { level: gameState.currentLevel })
+    trackEvent('level_lose', { level })
   }
 
   const handleTimeout = () => {

@@ -1,7 +1,10 @@
 import express from 'express';
 import GamePuzzle from '../models/GamePuzzle.js';
+import GameStats from '../models/GameStats.js';
+import Achievement from '../models/Achievement.js';
 import User from '../models/User.js';
 import { protect } from '../middleware/auth.js';
+import { checkAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { generatePuzzle, applyMove, checkWinCondition, isValidMove } from '../utils/puzzle.js';
 
 const router = express.Router();
@@ -137,6 +140,51 @@ router.post('/submit-move', protect, async (req, res) => {
 
     await user.save();
 
+    // Update game stats
+    let stats = await GameStats.findOne({ userId: user._id });
+
+    if (!stats) {
+      stats = await GameStats.create({ userId: user._id, levelStats: [] });
+    }
+
+    const levelStat = stats.levelStats.find(s => s.level === puzzle.level);
+    if (levelStat) {
+      levelStat.attempts += 1;
+      if (isWin) levelStat.wins += 1;
+      else levelStat.losses += 1;
+      levelStat.lastPlayed = new Date();
+    } else {
+      stats.levelStats.push({
+        level: puzzle.level,
+        attempts: 1,
+        wins: isWin ? 1 : 0,
+        losses: isWin ? 0 : 1,
+        lastPlayed: new Date()
+      });
+    }
+
+    await stats.save();
+
+    // Check for new achievements
+    const { unlocked } = checkAchievements(user);
+    const existingAchievements = await Achievement.find({ userId: user._id });
+    const alreadyUnlocked = new Set(existingAchievements.map(a => a.achievementId));
+    const newAchievements = [];
+
+    for (const achievementId of unlocked) {
+      if (!alreadyUnlocked.has(achievementId)) {
+        await Achievement.create({ userId: user._id, achievementId });
+        const achievement = ACHIEVEMENTS[achievementId.toUpperCase()];
+        if (achievement) {
+          newAchievements.push({
+            id: achievement.id,
+            title: achievement.title,
+            icon: achievement.icon
+          });
+        }
+      }
+    }
+
     if (process.env.NODE_ENV === 'development') {
       console.log('🎮 Move submitted', {
         userId: user._id.toString(),
@@ -154,7 +202,8 @@ router.post('/submit-move', protect, async (req, res) => {
       coinsEarned: coinsDelta,
       newCoins: user.coins,
       currentLevel: user.currentLevel,
-      completedLevels: user.completedLevels
+      completedLevels: user.completedLevels,
+      newAchievements
     });
   } catch (error) {
     console.error('Submit move error:', error);

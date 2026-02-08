@@ -18,6 +18,7 @@ import {
   checkWinCondition
 } from '../../utils/gameLogic';
 import { showInterstitialAd } from '../../services/ads';
+import { dailyPuzzleAPI } from '../../services/api';
 
 /**
  * Daily Puzzle Screen Component
@@ -32,6 +33,8 @@ import { showInterstitialAd } from '../../services/ads';
 const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config }) => {
   const [puzzle, setPuzzle] = useState(null);
   const [grid, setGrid] = useState(null);
+  const [puzzleId, setPuzzleId] = useState(null);
+  const [puzzleSource, setPuzzleSource] = useState('server');
   const [selectedType, setSelectedType] = useState(null); // 'row' or 'column'
   const [selectedRow, setSelectedRow] = useState(null);
   const [selectedCol, setSelectedCol] = useState(null);
@@ -48,20 +51,56 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   const isDev = process.env.NODE_ENV === 'development';
   const reward = config?.rewards?.puzzleWinCoins ?? 50;
   const retryLimit = config?.limits?.puzzleRetryLimit ?? 3;
-  const retriesLeft = Math.max(0, retryLimit - retryCount);
+  const isServerPuzzle = puzzleSource === 'server' && Boolean(puzzleId);
+  const effectiveRetryLimit = isServerPuzzle ? 0 : retryLimit;
+  const retriesLeft = Math.max(0, effectiveRetryLimit - retryCount);
 
   // Initialize puzzle and check status
   useEffect(() => {
-    const status = getDailyPuzzleStatus();
-    
-    if (status.played) {
-      setHasPlayed(true);
-    } else {
-      const dailyPuzzle = generateDailyPuzzle();
-      setPuzzle(dailyPuzzle);
-      setGrid(dailyPuzzle.grid);
-      setStartTime(Date.now());
-    }
+    let isActive = true;
+
+    const loadPuzzle = async () => {
+      try {
+        const response = await dailyPuzzleAPI.getToday();
+        if (!isActive) return;
+
+        const payload = response.data;
+        const serverPuzzle = payload.puzzle;
+
+        setPuzzle({
+          date: serverPuzzle.date,
+          grid: serverPuzzle.grid,
+          target: serverPuzzle.target,
+          solution: null
+        });
+        setPuzzleId(serverPuzzle.id);
+        setPuzzleSource('server');
+        setGrid(serverPuzzle.grid);
+        setStartTime(Date.now());
+        setHasPlayed(Boolean(payload.hasPlayed));
+      } catch (error) {
+        console.warn('Daily puzzle API unavailable, using local fallback:', error);
+        const status = getDailyPuzzleStatus();
+
+        setPuzzleSource('local');
+
+        if (status.played) {
+          setHasPlayed(true);
+        } else {
+          const dailyPuzzle = generateDailyPuzzle();
+          if (!isActive) return;
+          setPuzzle(dailyPuzzle);
+          setGrid(dailyPuzzle.grid);
+          setStartTime(Date.now());
+          setPuzzleSource('local');
+        }
+      }
+    };
+
+    loadPuzzle();
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   // Update countdown timer
@@ -135,24 +174,53 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
       // Check win condition after a short delay for animation
       setTimeout(() => {
         if (checkWinCondition(newGrid, puzzle.target)) {
-          handleWin();
+          handleWin(move);
         } else {
-          handleLose();
+          handleLose(move);
         }
       }, 300);
     }
   };
 
-  const handleWin = () => {
+  const submitDailyMove = async (move) => {
+    if (!isServerPuzzle) return false;
+
+    try {
+      const response = await dailyPuzzleAPI.submit({
+        puzzleId,
+        move
+      });
+
+      const payload = response.data;
+      if (payload?.newCoinBalance !== undefined) {
+        onCoinsChange(payload.newCoinBalance);
+      } else if (payload?.coinsDelta) {
+        onCoinsChange(coins + payload.coinsDelta);
+      }
+
+      setHasPlayed(true);
+      setResult(payload.win ? 'win' : 'lose');
+      return true;
+    } catch (error) {
+      console.error('Daily puzzle submit failed:', error);
+      return false;
+    }
+  };
+
+  const handleWin = async (move) => {
+    if (await submitDailyMove(move)) return;
+
     const timeToSolve = Date.now() - startTime;
-    
+
     updateDailyPuzzleStatus(true, timeToSolve);
     onCoinsChange(coins + reward);
     setResult('win');
   };
 
-  const handleLose = () => {
-    if (retryCount < retryLimit) {
+  const handleLose = async (move) => {
+    if (await submitDailyMove(move)) return;
+
+    if (retryCount < effectiveRetryLimit) {
       setResult('retry');
       return;
     }
@@ -169,13 +237,15 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   };
 
   const handleEndPuzzle = () => {
-    updateDailyPuzzleStatus(false);
+    if (puzzleSource === 'local') {
+      updateDailyPuzzleStatus(false);
+    }
     setHasPlayed(true);
     setResult(null);
   };
 
   const handleRetryWithAd = async () => {
-    if (!puzzle || isRetrying || retriesLeft <= 0) return;
+    if (!puzzle || isRetrying || retriesLeft <= 0 || isServerPuzzle) return;
     setIsRetrying(true);
     try {
       await showInterstitialAd();

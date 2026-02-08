@@ -178,6 +178,11 @@ const GameScreen = ({
       grid: newGrid,
       moveCount: prev.moveCount + 1,
       undoAvailable: true,
+      lastMove: {
+        type: selectedRow !== null ? 'row' : 'column',
+        index: selectedRow !== null ? selectedRow : selectedCol,
+        direction
+      }
     }))
     setMoveExecuted(true)
     setShowDirections(false)
@@ -267,7 +272,7 @@ const GameScreen = ({
   const canRetryWithCoins = Boolean(onTimeoutRetryWithCoins) && coins >= retryCoinCost
 
   return (
-    <div className="relative flex h-[100vh] w-full flex-col max-w-md mx-auto overflow-hidden bg-background-light dark:bg-background-dark">
+    <div className="relative flex h-[100dvh] min-h-[100dvh] w-full flex-col max-w-md mx-auto overflow-hidden bg-background-light dark:bg-background-dark">
       {/* Debug Overlay (dev only) */}
       <PuzzleDebugOverlay grid={gameState.grid} target={gameState.target} level={gameState.currentLevel} />
 
@@ -377,37 +382,37 @@ const GameScreen = ({
       )}
 
       {/* Header */}
-      <header className="flex items-center justify-between px-6 pt-6 pb-2 z-10">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-6 pt-[calc(1rem+env(safe-area-inset-top))] pb-2 z-10">
         <div className="flex flex-col">
           <span className="text-zinc-500 dark:text-zinc-400 text-xs font-bold tracking-wider uppercase">Goal</span>
-          <h2 className="text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-white">Target: {gameState.target}</h2>
+          <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-white">Target: {gameState.target}</h2>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto">
           {timeLimitSeconds > 0 && (
-            <div className="flex items-center gap-1.5 px-3 py-1 bg-zinc-100 dark:bg-white/5 rounded-full border border-zinc-200 dark:border-white/10 shadow-sm">
-              <span className="material-symbols-outlined text-zinc-500 text-[18px]">timer</span>
-              <span className="text-sm font-bold text-zinc-700 dark:text-zinc-300 leading-none">{minutes}:{seconds}</span>
+            <div className="flex items-center gap-1.5 px-2 sm:px-3 py-1 bg-zinc-100 dark:bg-white/5 rounded-full border border-zinc-200 dark:border-white/10 shadow-sm">
+              <span className="material-symbols-outlined text-zinc-500 text-[16px] sm:text-[18px]">timer</span>
+              <span className="text-xs sm:text-sm font-bold text-zinc-700 dark:text-zinc-300 leading-none">{minutes}:{seconds}</span>
             </div>
           )}
-          <div className="flex items-center gap-1.5 pl-2 pr-3 py-1 bg-amber-100 dark:bg-amber-900/30 rounded-full border border-amber-200 dark:border-amber-700/50 shadow-sm">
-            <span className="material-symbols-outlined text-amber-500 text-[20px]">monetization_on</span>
-            <span className="text-sm font-bold text-amber-900 dark:text-amber-400 leading-none">{gameState.coins}</span>
+          <div className="flex items-center gap-1.5 pl-2 pr-2 sm:pr-3 py-1 bg-amber-100 dark:bg-amber-900/30 rounded-full border border-amber-200 dark:border-amber-700/50 shadow-sm">
+            <span className="material-symbols-outlined text-amber-500 text-[18px] sm:text-[20px]">monetization_on</span>
+            <span className="text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-400 leading-none">{gameState.coins}</span>
           </div>
           <button 
             onClick={() => {
               trackEvent('help_open', { level: gameState.currentLevel })
               setShowHelpGuide(true)
             }}
-            className="flex items-center justify-center w-11 h-11 rounded-full bg-white dark:bg-white/10 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer text-zinc-900 dark:text-white border border-zinc-100 dark:border-white/10"
+            className="flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white dark:bg-white/10 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer text-zinc-900 dark:text-white border border-zinc-100 dark:border-white/10"
             title="Help"
           >
-            <span className="material-symbols-outlined text-[24px]">help</span>
+            <span className="material-symbols-outlined text-[20px] sm:text-[24px]">help</span>
           </button>
           <button 
             onClick={onGoHome}
-            className="flex items-center justify-center w-11 h-11 rounded-full bg-white dark:bg-white/10 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer text-zinc-900 dark:text-white border border-zinc-100 dark:border-white/10"
+            className="flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white dark:bg-white/10 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer text-zinc-900 dark:text-white border border-zinc-100 dark:border-white/10"
           >
-            <span className="material-symbols-outlined text-[24px]">pause</span>
+            <span className="material-symbols-outlined text-[20px] sm:text-[24px]">pause</span>
           </button>
         </div>
       </header>
