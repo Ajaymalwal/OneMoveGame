@@ -12,7 +12,14 @@ import TasksScreen from './components/screens/TasksScreen'
 import AdminPayoutsScreen from './components/screens/AdminPayoutsScreen'
 import BottomNav from './components/BottomNav'
 import { generatePuzzle } from './utils/gameLogic'
-import { getCachedUserData, saveUserData, updateCachedUserStats } from './utils/persistence'
+import {
+  getCachedUserData,
+  saveUserData,
+  updateCachedUserStats,
+  queueOfflineGameCompletion,
+  getOfflineGameCompletions,
+  removeOfflineGameCompletion
+} from './utils/persistence'
 import { configAPI, gameAPI, userAPI } from './services/api'
 import { showInterstitialAd } from './services/ads'
 import { initAnalytics, setAnalyticsUser, trackEvent, trackScreen } from './services/analytics'
@@ -56,8 +63,11 @@ const App = () => {
   const [retryWaitSeconds, setRetryWaitSeconds] = useState(baseRetryWaitSeconds)
   const [activeRetryLevel, setActiveRetryLevel] = useState(null)
   const [retryCooldownByLevel, setRetryCooldownByLevel] = useState({})
+  const [syncTick, setSyncTick] = useState(0)
   const retryCooldownRef = useRef({})
   const analyticsReadyRef = useRef(false)
+  const syncInProgressRef = useRef(false)
+  const backfillCheckedRef = useRef(false)
   const [gameState, setGameState] = useState({
     grid: [],
     target: 0,
@@ -181,6 +191,109 @@ const App = () => {
 
     initializeApp()
   }, [])
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setSyncTick(prev => prev + 1)
+    }
+
+    window.addEventListener('online', handleOnline)
+    return () => window.removeEventListener('online', handleOnline)
+  }, [])
+
+  useEffect(() => {
+    const syncOfflineCompletions = async () => {
+      if (!isAuthenticated || syncInProgressRef.current) return
+      const queue = getOfflineGameCompletions()
+      if (!queue.length) return
+
+      syncInProgressRef.current = true
+      try {
+        for (const entry of queue) {
+          try {
+            const response = await userAPI.completeGame(entry.payload)
+            const data = response?.data
+            if (data?.success) {
+              if (data.coins !== undefined || data.currentLevel !== undefined || data.completedLevels) {
+                setGameState(prev => ({
+                  ...prev,
+                  coins: data.coins ?? prev.coins,
+                  currentLevel: data.currentLevel ?? prev.currentLevel,
+                  completedLevels: data.completedLevels ?? prev.completedLevels
+                }))
+
+                if (user) {
+                  updateCachedUserStats({
+                    coins: data.coins ?? user.coins,
+                    currentLevel: data.currentLevel ?? user.currentLevel,
+                    completedLevels: data.completedLevels ?? user.completedLevels
+                  })
+                }
+              }
+
+              removeOfflineGameCompletion(entry.id)
+            } else {
+              break
+            }
+          } catch (error) {
+            console.warn('Offline completion sync failed:', error)
+            break
+          }
+        }
+      } finally {
+        syncInProgressRef.current = false
+      }
+    }
+
+    const backfillMissingCompletions = async () => {
+      if (!isAuthenticated || backfillCheckedRef.current) return
+
+      try {
+        const cachedUser = getCachedUserData()
+        if (!cachedUser?.completedLevels?.length) {
+          backfillCheckedRef.current = true
+          return
+        }
+
+        const profileResponse = await userAPI.getProfile()
+        const serverCompleted = profileResponse?.data?.completedLevels || []
+        const missingLevels = cachedUser.completedLevels.filter(
+          (level) => !serverCompleted.includes(level)
+        )
+
+        if (!missingLevels.length) {
+          backfillCheckedRef.current = true
+          return
+        }
+
+        const existingQueue = getOfflineGameCompletions()
+        const queuedLevels = new Set(
+          existingQueue.map(entry => entry?.payload?.level).filter(Boolean)
+        )
+
+        missingLevels.forEach((level) => {
+          if (queuedLevels.has(level)) return
+          queueOfflineGameCompletion({
+            level,
+            moves: 1,
+            targetReached: true,
+            gridState: [[0]]
+          })
+        })
+
+        backfillCheckedRef.current = true
+      } catch (error) {
+        console.warn('Offline completion backfill failed:', error)
+      }
+    }
+
+    const runSync = async () => {
+      await backfillMissingCompletions()
+      await syncOfflineCompletions()
+    }
+
+    runSync()
+  }, [isAuthenticated, user, syncTick])
 
   const handleLoginSuccess = (userData) => {
     // Save user data locally
@@ -489,6 +602,12 @@ const App = () => {
       }
     } catch (error) {
       console.error('Error recording game completion:', error)
+      queueOfflineGameCompletion({
+        level: level,
+        moves: gameState.moveCount,
+        targetReached: true,
+        gridState: gameState.grid
+      })
       // Fallback to local update if backend fails
       const newCompletedLevels = gameState.completedLevels.includes(level)
         ? gameState.completedLevels

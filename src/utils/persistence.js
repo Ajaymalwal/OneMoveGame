@@ -12,6 +12,7 @@ const STORAGE_KEYS = {
   PUZZLE_CACHE: 'puzzleCache',
   LEADERBOARD_CACHE: 'leaderboardCache',
   DAILY_PUZZLE_CACHE: 'dailyPuzzleCache',
+  OFFLINE_GAME_COMPLETIONS: 'offlineGameCompletions',
   CACHE_TIMESTAMP: 'cacheTimestamp'
 };
 
@@ -315,5 +316,53 @@ export const getCacheStats = () => {
   } catch (error) {
     console.error('Error getting cache stats:', error);
     return {};
+  }
+};
+
+/**
+ * Queue offline game completions for later sync
+ */
+export const queueOfflineGameCompletion = (payload) => {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    const queue = existing ? JSON.parse(existing) : [];
+    const entry = {
+      id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      createdAt: Date.now(),
+      payload
+    };
+    queue.push(entry);
+    localStorage.setItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS, JSON.stringify(queue));
+    return entry;
+  } catch (error) {
+    console.error('Error queueing offline game completion:', error);
+  }
+  return null;
+};
+
+/**
+ * Get queued offline game completions
+ */
+export const getOfflineGameCompletions = () => {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    return existing ? JSON.parse(existing) : [];
+  } catch (error) {
+    console.error('Error reading offline game completions:', error);
+  }
+  return [];
+};
+
+/**
+ * Remove a queued offline game completion
+ */
+export const removeOfflineGameCompletion = (id) => {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    const queue = existing ? JSON.parse(existing) : [];
+    const nextQueue = queue.filter(entry => entry.id !== id);
+    localStorage.setItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS, JSON.stringify(nextQueue));
+  } catch (error) {
+    console.error('Error removing offline game completion:', error);
   }
 };
