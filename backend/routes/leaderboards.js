@@ -473,28 +473,7 @@ router.post('/:type/enter', protect, async (req, res) => {
       return res.status(400).json({ message: 'Already entered this period' });
     }
 
-    const { startKey, endKey } = getPeriodRange(type, periodKey);
-    const attempts = await DailyPuzzleAttempt.find({
-      userId: user._id,
-      solved: true,
-      date: { $gte: startKey, $lte: endKey }
-    });
-
-    if (attempts.length === 0) {
-      return res.status(400).json({ message: 'No qualifying performance this period' });
-    }
-
-    if (attempts.length >= SUSPICIOUS_SOLVE_THRESHOLD) {
-      await logSuspicious(req, user, 'unusually_high_solve_count', {
-        type,
-        periodKey,
-        solvedCount: attempts.length
-      });
-    }
-
-    const solvedCount = attempts.length;
-    const totalTime = attempts.reduce((sum, attempt) => sum + (attempt.timeToSolve || 0), 0);
-    const score = (solvedCount * 1000000000) - totalTime;
+    const score = 0;
 
     if (type === 'weekly') {
       user.tickets -= WEEKLY_ENTRY_TICKETS;
@@ -568,7 +547,7 @@ router.get('/:type', protect, async (req, res) => {
     }
 
     const periodKey = req.query.periodKey || getPeriodKey(type);
-    const sort = type === 'daily' ? { score: 1 } : { score: -1 };
+    const sort = { score: -1 };
 
     const entries = await LeaderboardEntry.find({ type, periodKey })
       .sort(sort)
@@ -590,7 +569,7 @@ router.get('/:type', protect, async (req, res) => {
         rank: index + 1,
         username: entry.username,
         score: entry.score,
-        timeToSolve: type === 'daily' ? entry.score : undefined,
+        wins: type === 'daily' ? entry.score : undefined,
         userId: mappedUser?._id,
         level: mappedUser?.currentLevel || 1,
         coins: mappedUser?.coins || 0

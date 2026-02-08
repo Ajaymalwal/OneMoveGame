@@ -2,6 +2,7 @@ import express from 'express';
 import GamePuzzle from '../models/GamePuzzle.js';
 import GameStats from '../models/GameStats.js';
 import Achievement from '../models/Achievement.js';
+import LeaderboardEntry from '../models/LeaderboardEntry.js';
 import User from '../models/User.js';
 import { protect } from '../middleware/auth.js';
 import { checkAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
@@ -15,6 +16,38 @@ const getNumber = (value, fallback) => {
 };
 
 const NORMAL_WIN_REWARD = getNumber(process.env.REWARD_GAME_WIN, 12);
+
+const getTodayKey = (date = new Date()) => date.toISOString().slice(0, 10);
+
+const getMonthKey = (date = new Date()) => {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+};
+
+const getIsoWeek = (date = new Date()) => {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+  return { year: d.getUTCFullYear(), week: weekNo };
+};
+
+const getPeriodKey = (type, date = new Date()) => {
+  if (type === 'daily') return getTodayKey(date);
+  if (type === 'weekly') {
+    const { year, week } = getIsoWeek(date);
+    return `${year}-${String(week).padStart(2, '0')}`;
+  }
+  if (type === 'monthly') return getMonthKey(date);
+  return null;
+};
+
+const getUsername = (user) =>
+  user.telegramUsername || user.username || user.telegramFirstName || 'Player';
+
+const getTelegramId = (user) => (user.telegramId ? String(user.telegramId) : null);
 
 const isValidMode = (mode) => ['normal', 'map'].includes(mode);
 
@@ -164,6 +197,57 @@ router.post('/submit-move', protect, async (req, res) => {
     }
 
     await stats.save();
+
+    // Update leaderboards on win
+    if (isWin) {
+      const telegramId = getTelegramId(user);
+      if (telegramId) {
+        const username = getUsername(user);
+        const dailyKey = getPeriodKey('daily');
+
+        await LeaderboardEntry.updateOne(
+          { type: 'daily', periodKey: dailyKey, telegramId },
+          {
+            $setOnInsert: {
+              type: 'daily',
+              periodKey: dailyKey,
+              telegramId,
+              username
+            },
+            $inc: { score: 1 }
+          },
+          { upsert: true }
+        );
+
+        const weeklyKey = getPeriodKey('weekly');
+        const weeklyEntry = await LeaderboardEntry.findOne({
+          type: 'weekly',
+          periodKey: weeklyKey,
+          telegramId
+        });
+
+        if (weeklyEntry) {
+          await LeaderboardEntry.updateOne(
+            { _id: weeklyEntry._id },
+            { $inc: { score: 1 }, $set: { username } }
+          );
+        }
+
+        const monthlyKey = getPeriodKey('monthly');
+        const monthlyEntry = await LeaderboardEntry.findOne({
+          type: 'monthly',
+          periodKey: monthlyKey,
+          telegramId
+        });
+
+        if (monthlyEntry) {
+          await LeaderboardEntry.updateOne(
+            { _id: monthlyEntry._id },
+            { $inc: { score: 1 }, $set: { username } }
+          );
+        }
+      }
+    }
 
     // Check for new achievements
     const { unlocked } = checkAchievements(user);

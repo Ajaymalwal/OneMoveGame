@@ -189,10 +189,10 @@ router.post('/submit', protect, async (req, res) => {
         const telegramId = getTelegramId(user);
         if (telegramId) {
           await LeaderboardEntry.updateOne(
-            { type: 'daily', periodKey: today, telegramId },
+            { type: 'daily_puzzle', periodKey: today, telegramId },
             {
               $setOnInsert: {
-                type: 'daily',
+                type: 'daily_puzzle',
                 periodKey: today,
                 telegramId,
                 username: getUsername(user),
@@ -244,7 +244,7 @@ router.get('/leaderboard', protect, async (req, res) => {
     const targetDate = date || getTodayDate();
 
     const leaderboard = await LeaderboardEntry.find({
-      type: 'daily',
+      type: 'daily_puzzle',
       periodKey: targetDate
     })
       .sort({ score: 1 })

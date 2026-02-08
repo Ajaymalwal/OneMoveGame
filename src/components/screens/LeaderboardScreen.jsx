@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { dailyPuzzleAPI, leaderboardAPI } from '../../services/api'
+import { leaderboardAPI } from '../../services/api'
 import { getCachedUserData } from '../../utils/persistence'
 
 const LeaderboardScreen = () => {
@@ -29,30 +29,10 @@ const LeaderboardScreen = () => {
         }
 
         // Get leaderboard data
-        let response
-        if (activeTab === 'daily') {
-          response = await dailyPuzzleAPI.getLeaderboard()
-          const data = response.data
-          setLeaderboardData(data)
-
-          // Find user rank
-          if (user) {
-            const rank = data.findIndex(p => p.userId === user._id) + 1
-            if (rank > 0) {
-              setUserRank({
-                rank,
-                ...data[rank - 1]
-              })
-            } else {
-              setUserRank(null)
-            }
-          }
-        } else {
-          response = await leaderboardAPI.getLeaderboard(activeTab)
-          const data = response.data
-          setLeaderboardData(data.entries || [])
-          setUserRank(data.userRank || null)
-        }
+        const response = await leaderboardAPI.getLeaderboard(activeTab)
+        const data = response.data
+        setLeaderboardData(data.entries || [])
+        setUserRank(data.userRank || null)
       } catch (error) {
         console.error('Error fetching leaderboard:', error)
       } finally {
@@ -94,14 +74,14 @@ const LeaderboardScreen = () => {
   }
 
   const getTabTitle = () => {
-    if (activeTab === 'daily') return "Today's Daily Puzzle"
+    if (activeTab === 'daily') return "Today's Wins"
     if (activeTab === 'weekly') return 'This Week'
     if (activeTab === 'monthly') return 'This Month'
     return 'Leaderboard'
   }
 
   const getTabDescription = () => {
-    if (activeTab === 'daily') return 'Coins + Tickets for top performers'
+    if (activeTab === 'daily') return 'Daily wins leaderboard'
     if (activeTab === 'weekly') return 'Telegram Stars for rank 1'
     if (activeTab === 'monthly') return 'Rare rewards for top 3'
     return ''
@@ -196,7 +176,7 @@ const LeaderboardScreen = () => {
           </div>
         ) : leaderboardData.length === 0 ? (
           <div className="text-center py-10 text-zinc-500">
-            <p>No solves yet today.</p>
+            <p>No wins yet today.</p>
             <p className="text-sm">Be the first!</p>
           </div>
         ) : (
@@ -240,10 +220,10 @@ const LeaderboardScreen = () => {
 
                 {/* Time / Score */}
                 <div className="text-right">
-                  {activeTab === 'daily' && player.timeToSolve !== undefined ? (
+                  {activeTab === 'daily' ? (
                     <div className="flex items-center gap-1 font-mono font-bold text-primary">
-                      <span className="material-symbols-outlined text-[16px]">timer</span>
-                      {(player.timeToSolve / 1000).toFixed(2)}s
+                      <span className="material-symbols-outlined text-[16px]">emoji_events</span>
+                      {player.wins ?? player.score}
                     </div>
                   ) : (
                     <div className="flex items-center gap-1 font-mono font-bold text-primary">

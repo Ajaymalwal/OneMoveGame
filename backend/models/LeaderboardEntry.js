@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 const leaderboardEntrySchema = new mongoose.Schema({
   type: {
     type: String,
-    enum: ['daily', 'weekly', 'monthly'],
+    enum: ['daily', 'weekly', 'monthly', 'daily_puzzle'],
     required: true,
     index: true
   },
