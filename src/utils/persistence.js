@@ -13,6 +13,8 @@ const STORAGE_KEYS = {
   LEADERBOARD_CACHE: 'leaderboardCache',
   DAILY_PUZZLE_CACHE: 'dailyPuzzleCache',
   OFFLINE_GAME_COMPLETIONS: 'offlineGameCompletions',
+  LOCAL_GAME_STATS: 'localGameStats',
+  PENDING_DAILY_COINS: 'pendingDailyCoins',
   CACHE_TIMESTAMP: 'cacheTimestamp'
 };
 
@@ -369,4 +371,75 @@ export const removeOfflineGameCompletion = (id) => {
   } catch (error) {
     console.error('Error removing offline game completion:', error);
   }
+};
+
+const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
+
+export const getLocalGameStats = () => {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.LOCAL_GAME_STATS);
+    return existing ? JSON.parse(existing) : { totalGames: 0, wins: 0 };
+  } catch (error) {
+    console.error('Error reading local game stats:', error);
+  }
+  return { totalGames: 0, wins: 0 };
+};
+
+export const updateLocalGameStats = ({ gamesDelta = 0, winsDelta = 0 } = {}) => {
+  try {
+    const current = getLocalGameStats();
+    const next = {
+      totalGames: Math.max(0, (current.totalGames || 0) + gamesDelta),
+      wins: Math.max(0, (current.wins || 0) + winsDelta)
+    };
+    localStorage.setItem(STORAGE_KEYS.LOCAL_GAME_STATS, JSON.stringify(next));
+    return next;
+  } catch (error) {
+    console.error('Error updating local game stats:', error);
+  }
+  return null;
+};
+
+export const getPendingDailyCoins = (dateKey = getUtcDateKey()) => {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const map = existing ? JSON.parse(existing) : {};
+    return Math.max(0, Number(map[dateKey] || 0));
+  } catch (error) {
+    console.error('Error reading pending daily coins:', error);
+  }
+  return 0;
+};
+
+export const incrementPendingDailyCoins = (dateKey = getUtcDateKey()) => {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const map = existing ? JSON.parse(existing) : {};
+    const next = Math.max(0, Number(map[dateKey] || 0) + 1);
+    map[dateKey] = next;
+    localStorage.setItem(STORAGE_KEYS.PENDING_DAILY_COINS, JSON.stringify(map));
+    return next;
+  } catch (error) {
+    console.error('Error incrementing pending daily coins:', error);
+  }
+  return null;
+};
+
+export const decrementPendingDailyCoins = (dateKey = getUtcDateKey(), amount = 1) => {
+  try {
+    const existing = localStorage.getItem(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const map = existing ? JSON.parse(existing) : {};
+    const current = Number(map[dateKey] || 0);
+    const next = Math.max(0, current - Math.max(1, amount));
+    if (next === 0) {
+      delete map[dateKey];
+    } else {
+      map[dateKey] = next;
+    }
+    localStorage.setItem(STORAGE_KEYS.PENDING_DAILY_COINS, JSON.stringify(map));
+    return next;
+  } catch (error) {
+    console.error('Error decrementing pending daily coins:', error);
+  }
+  return null;
 };

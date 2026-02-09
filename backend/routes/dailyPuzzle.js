@@ -6,6 +6,7 @@ import User from '../models/User.js';
 import SuspiciousLog from '../models/SuspiciousLog.js';
 import { protect } from '../middleware/auth.js';
 import { generateDailyPuzzle, applyMove, checkWinCondition, isValidMove } from '../utils/puzzle.js';
+import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 
 const router = express.Router();
 
@@ -17,6 +18,8 @@ const getNumber = (value, fallback) => {
 const DAILY_REWARD = getNumber(process.env.REWARD_PUZZLE_WIN, 50);
 const DAILY_MIN_LEVEL = getNumber(process.env.DAILY_LEADERBOARD_MIN_LEVEL, 3);
 const MIN_SOLVE_TIME_MS = getNumber(process.env.SUSPICIOUS_MIN_SOLVE_MS, 1500);
+const DAILY_MAX_RETRIES = getNumber(process.env.DAILY_PUZZLE_MAX_RETRIES, 3);
+const DAILY_MAX_ATTEMPTS = DAILY_MAX_RETRIES + 1;
 
 // Helper function to get today's date
 const getTodayDate = () => {
@@ -88,9 +91,13 @@ router.get('/today', protect, async (req, res) => {
         coinsEarned: 0,
         timeToSolve: null,
         hasSubmitted: false,
-        startedAt: new Date()
+        startedAt: new Date(),
+        attempts: 0
       });
     }
+
+    const attempts = attempt.attempts || 0;
+    const hasPlayed = attempt.hasSubmitted || attempt.solved || attempts >= DAILY_MAX_ATTEMPTS;
 
     res.json({
       puzzle: {
@@ -100,9 +107,12 @@ router.get('/today', protect, async (req, res) => {
         target: puzzle.target,
         reward: DAILY_REWARD
       },
-      hasPlayed: attempt.hasSubmitted,
-      solved: attempt.hasSubmitted ? attempt.solved : false,
-      timeToSolve: attempt.hasSubmitted ? attempt.timeToSolve : null
+      hasPlayed,
+      solved: hasPlayed ? attempt.solved : false,
+      timeToSolve: hasPlayed ? attempt.timeToSolve : null,
+      attempts,
+      maxRetries: DAILY_MAX_RETRIES,
+      maxAttempts: DAILY_MAX_ATTEMPTS
     });
   } catch (error) {
     console.error('Get daily puzzle error:', error);
@@ -134,7 +144,8 @@ router.post('/submit', protect, async (req, res) => {
       date: today
     });
 
-    if (attempt?.hasSubmitted) {
+    const attemptsSoFar = attempt?.attempts || 0;
+    if (attempt?.hasSubmitted || attempt?.solved || attemptsSoFar >= DAILY_MAX_ATTEMPTS) {
       return res.status(400).json({ message: 'Already played today' });
     }
 
@@ -146,7 +157,8 @@ router.post('/submit', protect, async (req, res) => {
         coinsEarned: 0,
         timeToSolve: null,
         hasSubmitted: false,
-        startedAt: new Date()
+        startedAt: new Date(),
+        attempts: 0
       });
     }
 
@@ -159,22 +171,29 @@ router.post('/submit', protect, async (req, res) => {
       ? now.getTime() - new Date(attempt.startedAt).getTime()
       : null;
 
+    const wasLocked = Boolean(attempt.hasSubmitted);
+    const nextAttempts = (attempt.attempts || 0) + 1;
+    const isLocked = win || nextAttempts >= DAILY_MAX_ATTEMPTS;
+
     attempt.solved = win;
     attempt.timeToSolve = timeToSolve;
     attempt.coinsEarned = coinsDelta;
-    attempt.completedAt = now;
-    attempt.hasSubmitted = true;
+    attempt.completedAt = isLocked ? now : attempt.completedAt;
+    attempt.hasSubmitted = isLocked;
     attempt.attemptedAt = now;
+    attempt.attempts = nextAttempts;
     await attempt.save();
 
     // Update user coins and stats
     const user = await User.findById(req.user._id);
     user.coins += coinsDelta;
-    user.dailyPuzzleStats.totalPlayed += 1;
+    if (!wasLocked && isLocked) {
+      user.dailyPuzzleStats.totalPlayed += 1;
+    }
 
     let leaderboardUpdated = false;
 
-    if (win) {
+    if (win && !wasLocked) {
       user.dailyPuzzleStats.totalSolved += 1;
       user.dailyPuzzleStats.currentStreak += 1;
       if (user.dailyPuzzleStats.currentStreak > user.dailyPuzzleStats.bestStreak) {
@@ -204,11 +223,14 @@ router.post('/submit', protect, async (req, res) => {
           leaderboardUpdated = true;
         }
       }
-    } else {
+    } else if (isLocked && !wasLocked) {
       user.dailyPuzzleStats.currentStreak = 0;
     }
 
     await user.save();
+    if (coinsDelta) {
+      await updateCoinLeaderboards(user, coinsDelta);
+    }
 
     // Update puzzle stats
     await DailyPuzzle.findOneAndUpdate(
@@ -225,7 +247,11 @@ router.post('/submit', protect, async (req, res) => {
       win,
       coinsDelta,
       newCoinBalance: user.coins,
-      leaderboardUpdated
+      leaderboardUpdated,
+      attempts: attempt.attempts,
+      maxRetries: DAILY_MAX_RETRIES,
+      maxAttempts: DAILY_MAX_ATTEMPTS,
+      hasPlayed: attempt.hasSubmitted
     });
   } catch (error) {
     console.error('Submit daily puzzle error:', error);

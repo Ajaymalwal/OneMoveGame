@@ -1,6 +1,6 @@
 import React from 'react'
 
-const WinScreen = ({ onNextClick, level = 1, coinsWon = 8 }) => {
+const WinScreen = ({ onNextClick, onHomeClick, level = 1, coinsWon = 8 }) => {
   return (
     <div className="relative flex h-[100vh] w-full flex-col items-center justify-center max-w-md mx-auto overflow-hidden p-8 bg-background-light dark:bg-background-dark">
       <div className="flex-1 flex flex-col items-center justify-center w-full">
@@ -20,6 +20,12 @@ const WinScreen = ({ onNextClick, level = 1, coinsWon = 8 }) => {
             className="w-full bg-primary hover:bg-[#0fd673] active:scale-[0.98] transition-all duration-200 rounded-2xl py-5 shadow-xl shadow-primary/25 dark:shadow-primary/10 flex items-center justify-center group"
           >
             <span className="text-xl font-bold text-zinc-900 tracking-tight">Next Puzzle</span>
+          </button>
+          <button
+            onClick={onHomeClick}
+            className="mt-3 w-full rounded-2xl py-4 border-2 border-zinc-200 dark:border-white/10 text-zinc-700 dark:text-zinc-300 font-bold hover:border-primary/40 transition-colors"
+          >
+            Go Home
           </button>
         </div>
         <div className="mt-8">

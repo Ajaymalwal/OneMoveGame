@@ -7,6 +7,7 @@ import User from '../models/User.js';
 import { protect } from '../middleware/auth.js';
 import { checkAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { generatePuzzle, applyMove, checkWinCondition, isValidMove } from '../utils/puzzle.js';
+import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 
 const router = express.Router();
 
@@ -176,6 +177,9 @@ router.post('/submit-move', protect, async (req, res) => {
     }
 
     await user.save();
+    if (coinsDelta) {
+      await updateCoinLeaderboards(user, coinsDelta);
+    }
 
     // Update game stats
     let stats = await GameStats.findOne({ userId: user._id });

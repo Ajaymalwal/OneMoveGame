@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { userAPI } from '../../services/api'
+import { getCachedUserData, getLocalGameStats } from '../../utils/persistence'
 
-const ProfileScreen = ({ coins, onLogoutClick, user, config }) => {
+const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) => {
   const [editMode, setEditMode] = useState(false)
   const [userName, setUserName] = useState(user?.username || 'Player')
   const [loading, setLoading] = useState(true)
@@ -65,13 +66,29 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config }) => {
         }
       } catch (error) {
         console.error('Error fetching profile data:', error)
+        const cachedUser = user || getCachedUserData()
+        const localStats = getLocalGameStats()
+        const totalGames = localStats?.totalGames || 0
+        const wins = localStats?.wins || 0
+        const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 100) : 0
+
+        setStats(prev => ({
+          ...prev,
+          level: cachedUser?.currentLevel || prev.level,
+          totalGames,
+          wins,
+          winRate,
+          totalCoins: cachedUser?.coins ?? prev.totalCoins,
+          tickets: cachedUser?.tickets ?? prev.tickets,
+          stars: cachedUser?.stars ?? prev.stars
+        }))
       } finally {
         setLoading(false)
       }
     }
 
     fetchProfileData()
-  }, [])
+  }, [refreshKey])
 
   const handleSaveName = async () => {
     if (!userName.trim()) return

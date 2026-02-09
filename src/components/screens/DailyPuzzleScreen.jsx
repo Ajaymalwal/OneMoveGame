@@ -47,12 +47,13 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   const [startTime, setStartTime] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
   const [isRetrying, setIsRetrying] = useState(false);
+  const [serverRetryLimit, setServerRetryLimit] = useState(null);
   const movesLeft = moveExecuted ? 0 : 1;
   const isDev = process.env.NODE_ENV === 'development';
   const reward = config?.rewards?.puzzleWinCoins ?? 50;
   const retryLimit = config?.limits?.puzzleRetryLimit ?? 3;
   const isServerPuzzle = puzzleSource === 'server' && Boolean(puzzleId);
-  const effectiveRetryLimit = isServerPuzzle ? 0 : retryLimit;
+  const effectiveRetryLimit = isServerPuzzle ? (serverRetryLimit ?? retryLimit) : retryLimit;
   const retriesLeft = Math.max(0, effectiveRetryLimit - retryCount);
 
   // Initialize puzzle and check status
@@ -78,6 +79,11 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
         setGrid(serverPuzzle.grid);
         setStartTime(Date.now());
         setHasPlayed(Boolean(payload.hasPlayed));
+        const attempts = payload.attempts ?? 0;
+        setRetryCount(Math.max(0, attempts - 1));
+        if (payload.maxRetries !== undefined) {
+          setServerRetryLimit(payload.maxRetries);
+        }
       } catch (error) {
         console.warn('Daily puzzle API unavailable, using local fallback:', error);
         const status = getDailyPuzzleStatus();
@@ -198,8 +204,21 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
         onCoinsChange(coins + payload.coinsDelta);
       }
 
-      setHasPlayed(true);
-      setResult(payload.win ? 'win' : 'lose');
+      const attempts = payload.attempts ?? 0;
+      const maxRetries = payload.maxRetries ?? serverRetryLimit ?? retryLimit;
+      const retriesUsed = Math.max(0, attempts - 1);
+
+      setRetryCount(retriesUsed);
+      setServerRetryLimit(payload.maxRetries ?? serverRetryLimit);
+      setHasPlayed(Boolean(payload.hasPlayed));
+
+      if (payload.win) {
+        setResult('win');
+      } else if (retriesUsed < maxRetries) {
+        setResult('retry');
+      } else {
+        setResult('lose');
+      }
       return true;
     } catch (error) {
       console.error('Daily puzzle submit failed:', error);
@@ -245,11 +264,13 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   };
 
   const handleRetryWithAd = async () => {
-    if (!puzzle || isRetrying || retriesLeft <= 0 || isServerPuzzle) return;
+    if (!puzzle || isRetrying || retriesLeft <= 0) return;
     setIsRetrying(true);
     try {
       await showInterstitialAd();
-      setRetryCount(prev => prev + 1);
+      if (!isServerPuzzle) {
+        setRetryCount(prev => prev + 1);
+      }
       setGrid(puzzle.grid.map(row => [...row]));
       setMoveHistory([]);
       setMoveExecuted(false);

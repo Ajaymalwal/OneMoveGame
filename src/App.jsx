@@ -18,7 +18,10 @@ import {
   updateCachedUserStats,
   queueOfflineGameCompletion,
   getOfflineGameCompletions,
-  removeOfflineGameCompletion
+  removeOfflineGameCompletion,
+  updateLocalGameStats,
+  incrementPendingDailyCoins,
+  decrementPendingDailyCoins
 } from './utils/persistence'
 import { configAPI, gameAPI, userAPI } from './services/api'
 import { showInterstitialAd } from './services/ads'
@@ -45,6 +48,8 @@ const App = () => {
       retrySkipCoinCost: 10
     }
   }
+  const [profileRefreshTick, setProfileRefreshTick] = useState(0)
+  const [leaderboardRefreshTick, setLeaderboardRefreshTick] = useState(0)
 
   const baseRetryWaitSeconds = 30
   const retryWaitStepSeconds = 15
@@ -239,7 +244,12 @@ const App = () => {
       try {
         for (const entry of queue) {
           try {
-            const response = await userAPI.completeGame(entry.payload)
+            const payload = {
+              ...entry.payload,
+              moves: Math.max(1, entry.payload?.moves || 1),
+              targetReached: entry.payload?.targetReached ?? true
+            }
+            const response = await userAPI.completeGame(payload)
             const data = response?.data
             if (data?.success) {
               if (data.coins !== undefined || data.currentLevel !== undefined || data.completedLevels) {
@@ -266,6 +276,8 @@ const App = () => {
                 }
               }
 
+              const entryDateKey = new Date(entry.createdAt || Date.now()).toISOString().slice(0, 10)
+              decrementPendingDailyCoins(entryDateKey, 1)
               removeOfflineGameCompletion(entry.id)
             } else {
               break
@@ -577,6 +589,13 @@ const App = () => {
         coinsWon: earnedCoins
       }))
 
+      setUser(prev => (prev ? {
+        ...prev,
+        coins: newCoins,
+        currentLevel: nextLevel,
+        completedLevels: newCompletedLevels
+      } : prev))
+
       if (user) {
         updateCachedUserStats({
           coins: newCoins,
@@ -590,10 +609,14 @@ const App = () => {
         clearRetryCooldownForLevel(level)
         setCurrentScreen('win')
         trackEvent('level_win', { level, coinsWon: earnedCoins })
+        setProfileRefreshTick(prev => prev + 1)
+        setLeaderboardRefreshTick(prev => prev + 1)
+        updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
       } else {
         updateRetryWaitSeconds(level)
         setCurrentScreen('fail')
         trackEvent('level_lose', { level })
+        updateLocalGameStats({ gamesDelta: 1, winsDelta: 0 })
       }
 
       return
@@ -603,7 +626,7 @@ const App = () => {
     try {
       const response = await userAPI.completeGame({
         level: level,
-        moves: gameState.moveCount,
+        moves: Math.max(1, gameState.moveCount || 1),
         targetReached: true,
         gridState: gameState.grid,
         coinsEarned: coinsWon
@@ -626,6 +649,15 @@ const App = () => {
         }))
         setGameRetryCount(0)
 
+        setUser(prev => (prev ? {
+          ...prev,
+          coins: newCoins,
+          tickets: response.data.tickets ?? prev.tickets,
+          stars: response.data.stars ?? prev.stars,
+          currentLevel: nextLevel,
+          completedLevels: newCompletedLevels
+        } : prev))
+
         // Update cache
         if (user) {
           updateCachedUserStats({
@@ -641,17 +673,21 @@ const App = () => {
 
         setCurrentScreen('win')
         trackEvent('level_win', { level, coinsWon })
+        setProfileRefreshTick(prev => prev + 1)
+        setLeaderboardRefreshTick(prev => prev + 1)
+        updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
       }
     } catch (error) {
       console.error('Error recording game completion:', error)
       queueOfflineGameCompletion({
         level: level,
-        moves: gameState.moveCount,
+        moves: Math.max(1, gameState.moveCount || 1),
         targetReached: true,
         gridState: gameState.grid,
         hintUsed: gameState.hintUsed,
         solutionAdViewed: gameState.solutionAdViewed
       })
+      incrementPendingDailyCoins()
       // Fallback to local update if backend fails
       const newCompletedLevels = gameState.completedLevels.includes(level)
         ? gameState.completedLevels
@@ -668,6 +704,13 @@ const App = () => {
       }))
       setGameRetryCount(0)
 
+      setUser(prev => (prev ? {
+        ...prev,
+        coins: newCoins,
+        currentLevel: nextLevel,
+        completedLevels: newCompletedLevels
+      } : prev))
+
       if (user) {
         updateCachedUserStats({
           coins: newCoins,
@@ -680,6 +723,9 @@ const App = () => {
 
       setCurrentScreen('win')
       trackEvent('level_win', { level, coinsWon })
+      setProfileRefreshTick(prev => prev + 1)
+      setLeaderboardRefreshTick(prev => prev + 1)
+      updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
     }
   }
 
@@ -715,10 +761,14 @@ const App = () => {
         clearRetryCooldownForLevel(level)
         setCurrentScreen('win')
         trackEvent('level_win', { level, coinsWon: earnedCoins })
+        setProfileRefreshTick(prev => prev + 1)
+        setLeaderboardRefreshTick(prev => prev + 1)
+        updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
       } else {
         updateRetryWaitSeconds(level)
         setCurrentScreen('fail')
         trackEvent('level_lose', { level })
+        updateLocalGameStats({ gamesDelta: 1, winsDelta: 0 })
       }
 
       return
@@ -727,6 +777,7 @@ const App = () => {
     updateRetryWaitSeconds(level)
     setCurrentScreen('fail')
     trackEvent('level_lose', { level })
+    updateLocalGameStats({ gamesDelta: 1, winsDelta: 0 })
   }
 
   const handleTimeout = () => {
@@ -886,6 +937,7 @@ const App = () => {
         {currentScreen === 'win' && (
           <WinScreen 
             onNextClick={handleNextPuzzle}
+            onHomeClick={handleGoHome}
             level={gameState.currentLevel - 1}
             coinsWon={gameState.coinsWon}
           />
@@ -919,7 +971,7 @@ const App = () => {
           />
         )}
         {currentScreen === 'home' && currentTab === 'leaderboard' && (
-          <LeaderboardScreen />
+          <LeaderboardScreen user={user} refreshKey={leaderboardRefreshTick} />
         )}
         {currentScreen === 'home' && currentTab === 'profile' && (
           <ProfileScreen 
@@ -927,6 +979,7 @@ const App = () => {
             user={user}
             onLogoutClick={handleLogout}
             config={gameConfig}
+            refreshKey={profileRefreshTick}
           />
         )}
       </div>

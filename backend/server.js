@@ -12,7 +12,7 @@ import userRoutes from './routes/user.js';
 import tasksRoutes from './routes/tasks.js';
 import gameRoutes from './routes/game.js';
 import configRoutes from './routes/config.js';
-import leaderboardRoutes from './routes/leaderboards.js';
+import leaderboardRoutes, { startLeaderboardRewardScheduler } from './routes/leaderboards.js';
 
 // Load environment variables
 dotenv.config();
@@ -77,6 +77,8 @@ const server = app.listen(PORT, () => {
     healthUrl: `http://localhost:${PORT}/health`
   }, 'Server started');
 });
+
+startLeaderboardRewardScheduler();
 
 // Handle server errors
 server.on('error', (error) => {

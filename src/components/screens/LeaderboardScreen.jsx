@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { configAPI, leaderboardAPI } from '../../services/api'
-import { getCachedUserData } from '../../utils/persistence'
+import { getCachedUserData, getPendingDailyCoins } from '../../utils/persistence'
 
-const LeaderboardScreen = () => {
+const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
   const [activeTab, setActiveTab] = useState('daily')
   const [leaderboardData, setLeaderboardData] = useState([])
   const [loading, setLoading] = useState(true)
@@ -18,8 +18,8 @@ const LeaderboardScreen = () => {
         setLoading(true)
 
         // Get current user
-        const user = getCachedUserData()
-        setCurrentUser(user)
+        const resolvedUser = user || getCachedUserData()
+        setCurrentUser(resolvedUser)
 
         // Get eligibility data
         try {
@@ -49,7 +49,7 @@ const LeaderboardScreen = () => {
     }
 
     fetchData()
-  }, [activeTab])
+  }, [activeTab, refreshKey, user])
 
   const handleEnterLeaderboard = async () => {
     if (!eligibility) return
@@ -82,16 +82,16 @@ const LeaderboardScreen = () => {
   }
 
   const getTabTitle = () => {
-    if (activeTab === 'daily') return "Today's Wins"
+    if (activeTab === 'daily') return "Today's Coins"
     if (activeTab === 'weekly') return 'This Week'
     if (activeTab === 'monthly') return 'This Month'
     return 'Leaderboard'
   }
 
   const getTabDescription = () => {
-    if (activeTab === 'daily') return 'Daily wins leaderboard'
-    if (activeTab === 'weekly') return 'Telegram Stars for rank 1'
-    if (activeTab === 'monthly') return 'Rare rewards for top 3'
+    if (activeTab === 'daily') return 'Daily net coins leaderboard'
+    if (activeTab === 'weekly') return 'Weekly net coins leaderboard'
+    if (activeTab === 'monthly') return 'Monthly net coins leaderboard'
     return ''
   }
 
@@ -104,6 +104,8 @@ const LeaderboardScreen = () => {
     if (parts.length === 0) return 'No rewards for this position'
     return `Reward: ${parts.join(' + ')}`
   }
+
+  const pendingDailyCoins = activeTab === 'daily' ? getPendingDailyCoins() : 0
 
   const getDailyReward = (rank, total) => {
     const rewards = leaderboardConfig?.daily?.rewards
@@ -237,14 +239,14 @@ const LeaderboardScreen = () => {
           </div>
         ) : leaderboardData.length === 0 ? (
           <div className="text-center py-10 text-zinc-500">
-            <p>No wins yet today.</p>
+            <p>No coins yet today.</p>
             <p className="text-sm">Be the first!</p>
           </div>
         ) : (
           <div className="space-y-2">
             {leaderboardData.map((player, index) => (
               <div
-                key={index}
+                key={player.userId || player.rank || index}
                 className={`flex items-center gap-4 p-4 rounded-2xl border transition-all ${currentUser && player.userId === currentUser._id
                     ? 'bg-primary/10 border-primary/50'
                     : 'bg-white dark:bg-surface-dark border-zinc-100 dark:border-white/5'
@@ -265,12 +267,18 @@ const LeaderboardScreen = () => {
 
                 {/* Avatar & Name */}
                 <div className="flex-1 flex items-center gap-3">
-                  {currentUser && player.userId === currentUser._id && currentUser.telegramPhotoUrl ? (
-                    <img
-                      src={currentUser.telegramPhotoUrl}
-                      alt="Avatar"
-                      className="w-8 h-8 rounded-full object-cover border border-zinc-200 dark:border-white/10"
-                    />
+                  {currentUser && player.userId === currentUser._id ? (
+                    currentUser.telegramPhotoUrl ? (
+                      <img
+                        src={currentUser.telegramPhotoUrl}
+                        alt="Avatar"
+                        className="w-8 h-8 rounded-full object-cover border border-zinc-200 dark:border-white/10"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full bg-zinc-200 dark:bg-white/10 flex items-center justify-center text-[12px] font-bold text-zinc-600 dark:text-zinc-300">
+                        You
+                      </div>
+                    )
                   ) : null}
                   <div>
                     <p className="font-bold text-zinc-900 dark:text-white truncate">
@@ -282,7 +290,7 @@ const LeaderboardScreen = () => {
                       <span>•</span>
                       <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
                         <span className="material-symbols-outlined text-[12px]">monetization_on</span>
-                        {player.coins}
+                        {player.userCoins ?? 0}
                       </span>
                     </div>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
@@ -291,19 +299,18 @@ const LeaderboardScreen = () => {
                   </div>
                 </div>
 
-                {/* Time / Score */}
-                <div className="text-right">
-                  {activeTab === 'daily' ? (
-                    <div className="flex items-center gap-1 font-mono font-bold text-primary">
-                      <span className="material-symbols-outlined text-[16px]">emoji_events</span>
-                      {player.wins ?? player.score}
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-1 font-mono font-bold text-primary">
-                      <span className="material-symbols-outlined text-[16px]">star</span>
-                      {Math.floor(player.score / 1000000).toLocaleString()}
-                    </div>
-                  )}
+                {/* Coins */}
+                <div className="min-w-[72px] text-right tabular-nums">
+                  <div className="flex items-center gap-1 font-mono font-bold text-primary">
+                    <span className="material-symbols-outlined text-[16px]">monetization_on</span>
+                    {(() => {
+                      const baseCoins = player.coins ?? 0
+                      if (currentUser && player.userId === currentUser._id) {
+                        return baseCoins + pendingDailyCoins
+                      }
+                      return baseCoins
+                    })().toLocaleString()}
+                  </div>
                 </div>
               </div>
             ))}
@@ -311,16 +318,16 @@ const LeaderboardScreen = () => {
         )}
 
         {/* Your Position (if not in top view or just summary) */}
-        {userRank && (
+        {(userRank || pendingDailyCoins > 0) && (
           <div className="mt-8 pt-4 border-t border-zinc-200 dark:border-white/10">
             <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-3">Your Position</p>
-            <div className="flex items-center gap-4 p-4 bg-primary/10 dark:bg-primary/5 rounded-2xl border-2 border-primary/30 dark:border-primary/20">
+            <div className="flex items-center gap-4 p-4 rounded-2xl border transition-all bg-primary/10 dark:bg-primary/5 border-primary/30 dark:border-primary/20">
               {/* Rank */}
-              <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-full bg-primary/20 font-bold text-sm text-primary">
-                {userRank.rank}
+              <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-full bg-zinc-100 dark:bg-white/10 font-bold text-sm">
+                <span className="text-zinc-600 dark:text-zinc-400">{userRank?.rank ?? '—'}</span>
               </div>
 
-              {/* Name */}
+              {/* Avatar & Name */}
               <div className="flex-1 flex items-center gap-3">
                 {currentUser?.telegramPhotoUrl ? (
                   <img
@@ -328,31 +335,37 @@ const LeaderboardScreen = () => {
                     alt="Avatar"
                     className="w-8 h-8 rounded-full object-cover border border-zinc-200 dark:border-white/10"
                   />
-                ) : null}
+                ) : (
+                  <div className="w-8 h-8 rounded-full bg-zinc-200 dark:bg-white/10 flex items-center justify-center text-[12px] font-bold text-zinc-600 dark:text-zinc-300">
+                    You
+                  </div>
+                )}
                 <div>
-                  <p className="font-bold text-zinc-900 dark:text-white">
-                    {userRank.username || currentUser?.username || 'You'}
+                  <p className="font-bold text-zinc-900 dark:text-white truncate">
+                    {userRank?.username || currentUser?.username || 'You'}
                   </p>
-                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    Level {userRank.level || currentUser?.currentLevel || 1}
+                  <div className="flex items-center gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+                    <span>Level {userRank?.level || currentUser?.currentLevel || 1}</span>
+                    <span>•</span>
+                    <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
+                      <span className="material-symbols-outlined text-[12px]">monetization_on</span>
+                      {currentUser?.coins ?? 0}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                    {userRank
+                      ? formatRewardLabel(getRewardForRank(userRank.rank, leaderboardData.length))
+                      : 'Pending sync'}
                   </p>
                 </div>
               </div>
 
-              {/* Time / Score */}
-              <div className="text-right">
-                {activeTab === 'daily' ? (
-                  <div className="flex items-center gap-1 font-mono font-bold text-primary">
-                    {userRank.wins ?? userRank.score ?? 0}
-                  </div>
-                ) : userRank.score !== undefined ? (
-                  <div className="flex items-center gap-1 font-mono font-bold text-primary">
-                    {Math.floor(userRank.score / 1000000).toLocaleString()}
-                  </div>
-                ) : null}
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                  {formatRewardLabel(getRewardForRank(userRank.rank, leaderboardData.length))}
-                </p>
+              {/* Coins */}
+              <div className="min-w-[72px] text-right tabular-nums">
+                <div className="flex items-center gap-1 font-mono font-bold text-primary">
+                  <span className="material-symbols-outlined text-[16px]">monetization_on</span>
+                  {((userRank?.coins ?? 0) + pendingDailyCoins).toLocaleString()}
+                </div>
               </div>
             </div>
           </div>

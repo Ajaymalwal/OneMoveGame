@@ -34,6 +34,9 @@ PORT=5000
 MONGODB_URI=mongodb://localhost:27017/onemovegame
 JWT_SECRET=your_jwt_secret_key_change_in_production
 NODE_ENV=development
+DAILY_PUZZLE_MAX_RETRIES=3
+LEADERBOARD_AUTO_DISTRIBUTE=true
+LEADERBOARD_AUTO_DISTRIBUTE_INTERVAL_MS=60000
 ```
 
 ### Start MongoDB

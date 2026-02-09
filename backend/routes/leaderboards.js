@@ -8,6 +8,7 @@ import User from '../models/User.js';
 import StarsPayout from '../models/StarsPayout.js';
 import { protect } from '../middleware/auth.js';
 import { trackServerEvent } from '../utils/analytics.js';
+import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 
 const router = express.Router();
 
@@ -295,6 +296,169 @@ const getPeriodRange = (type, periodKey) => {
   };
 };
 
+const distributeRewards = async ({ type, periodKey }) => {
+  if (!['daily', 'weekly', 'monthly'].includes(type)) {
+    return { success: false, status: 400, message: 'Invalid leaderboard type' };
+  }
+
+  if (!periodKey) {
+    return { success: false, status: 400, message: 'periodKey is required' };
+  }
+
+  const sort = { score: -1 };
+  const entries = await LeaderboardEntry.find({ type, periodKey }).sort(sort);
+
+  if (entries.length === 0) {
+    return { success: true, periodKey, awarded: 0, message: 'No entries' };
+  }
+
+  let awarded = 0;
+
+  if (type === 'daily') {
+    const total = entries.length;
+    const top1Count = Math.max(1, Math.ceil(total * 0.01));
+    const top3Count = Math.max(top1Count, Math.ceil(total * 0.03));
+    const top10Count = Math.max(top3Count, Math.ceil(total * 0.10));
+
+    for (let i = 0; i < entries.length; i += 1) {
+      const rank = i + 1;
+      const entry = entries[i];
+      let coins = 0;
+      let tickets = 0;
+
+      if (rank <= top1Count) {
+        coins = DAILY_TOP1_COINS;
+        tickets = 2;
+      } else if (rank <= top3Count) {
+        coins = DAILY_TOP3_COINS;
+        tickets = 1;
+      } else if (rank <= top10Count) {
+        coins = DAILY_TOP10_COINS;
+      }
+
+      if (coins > 0) {
+        const result = await grantReward({
+          telegramId: entry.telegramId,
+          rewardType: 'coins',
+          amount: coins,
+          source: 'daily',
+          periodKey
+        });
+        if (result.granted) awarded += 1;
+      }
+
+      if (tickets > 0) {
+        const result = await grantReward({
+          telegramId: entry.telegramId,
+          rewardType: 'ticket',
+          amount: tickets,
+          source: 'daily',
+          periodKey
+        });
+        if (result.granted) awarded += 1;
+      }
+    }
+  }
+
+  if (type === 'weekly') {
+    for (let i = 0; i < entries.length; i += 1) {
+      const rank = i + 1;
+      const entry = entries[i];
+
+      if (rank === 1) {
+        const alreadyAwarded = await getMonthlyStarsAwarded(entry.telegramId);
+        const remaining = Math.max(0, MAX_STARS_PER_USER_PER_MONTH - alreadyAwarded);
+        const starsToGrant = Math.min(remaining, WEEKLY_RANK1_STARS);
+
+        if (starsToGrant > 0) {
+          const result = await grantReward({
+            telegramId: entry.telegramId,
+            rewardType: 'stars',
+            amount: starsToGrant,
+            source: 'weekly',
+            periodKey
+          });
+          if (result.granted) awarded += 1;
+          if (result.granted) {
+            const payout = await queueStarsPayout({
+              telegramId: entry.telegramId,
+              amount: starsToGrant,
+              source: 'weekly',
+              periodKey
+            });
+            await processStarsPayout(payout);
+          }
+        } else {
+          await SuspiciousLog.create({
+            telegramId: entry.telegramId,
+            reason: 'stars_cap_reached',
+            context: { periodKey, type: 'weekly' }
+          });
+        }
+      } else if (rank >= 2 && rank <= 5) {
+        const result = await grantReward({
+          telegramId: entry.telegramId,
+          rewardType: 'coins',
+          amount: WEEKLY_RANK2_5_COINS,
+          source: 'weekly',
+          periodKey
+        });
+        if (result.granted) awarded += 1;
+      }
+    }
+  }
+
+  if (type === 'monthly') {
+    for (let i = 0; i < entries.length; i += 1) {
+      const rank = i + 1;
+      const entry = entries[i];
+
+      if (rank === 1) {
+        const alreadyAwarded = await getMonthlyStarsAwarded(entry.telegramId);
+        const remaining = Math.max(0, MAX_STARS_PER_USER_PER_MONTH - alreadyAwarded);
+        const starsToGrant = Math.min(remaining, MONTHLY_RANK1_STARS);
+
+        if (starsToGrant > 0) {
+          const result = await grantReward({
+            telegramId: entry.telegramId,
+            rewardType: 'stars',
+            amount: starsToGrant,
+            source: 'monthly',
+            periodKey
+          });
+          if (result.granted) awarded += 1;
+          if (result.granted) {
+            const payout = await queueStarsPayout({
+              telegramId: entry.telegramId,
+              amount: starsToGrant,
+              source: 'monthly',
+              periodKey
+            });
+            await processStarsPayout(payout);
+          }
+        } else {
+          await SuspiciousLog.create({
+            telegramId: entry.telegramId,
+            reason: 'stars_cap_reached',
+            context: { periodKey, type: 'monthly' }
+          });
+        }
+      } else if (rank >= 2 && rank <= 3) {
+        const result = await grantReward({
+          telegramId: entry.telegramId,
+          rewardType: 'coins',
+          amount: MONTHLY_RANK2_3_COINS,
+          source: 'monthly',
+          periodKey
+        });
+        if (result.granted) awarded += 1;
+      }
+    }
+  }
+
+  return { success: true, periodKey, awarded };
+};
+
 const logSuspicious = async (req, user, reason, context = {}) => {
   try {
     await SuspiciousLog.create({
@@ -366,6 +530,9 @@ const grantReward = async ({ telegramId, rewardType, amount, source, periodKey }
       }
 
       await user.save({ session });
+      if (rewardType === 'coins' && amount) {
+        await updateCoinLeaderboards(user, amount);
+      }
       await RewardLog.create([
         {
           telegramId: String(telegramId),
@@ -568,11 +735,10 @@ router.get('/:type', protect, async (req, res) => {
       return {
         rank: index + 1,
         username: entry.username,
-        score: entry.score,
-        wins: type === 'daily' ? entry.score : undefined,
+        coins: entry.score,
         userId: mappedUser?._id,
         level: mappedUser?.currentLevel || 1,
-        coins: mappedUser?.coins || 0
+        userCoins: mappedUser?.coins || 0
       };
     });
 
@@ -605,167 +771,92 @@ router.post('/distribute/:type', async (req, res) => {
     }
 
     const periodKey = req.body?.periodKey || req.query.periodKey || getPreviousPeriodKey(type);
-    if (!periodKey) {
-      return res.status(400).json({ message: 'periodKey is required' });
+    const result = await distributeRewards({ type, periodKey });
+    if (!result.success && result.status) {
+      return res.status(result.status).json({ message: result.message });
     }
-
-    const sort = type === 'daily' ? { score: 1 } : { score: -1 };
-    const entries = await LeaderboardEntry.find({ type, periodKey }).sort(sort);
-
-    if (entries.length === 0) {
-      return res.json({ success: true, periodKey, awarded: 0, message: 'No entries' });
-    }
-
-    let awarded = 0;
-
-    if (type === 'daily') {
-      const total = entries.length;
-      const top1Count = Math.max(1, Math.ceil(total * 0.01));
-      const top3Count = Math.max(top1Count, Math.ceil(total * 0.03));
-      const top10Count = Math.max(top3Count, Math.ceil(total * 0.10));
-
-      for (let i = 0; i < entries.length; i += 1) {
-        const rank = i + 1;
-        const entry = entries[i];
-        let coins = 0;
-        let tickets = 0;
-
-        if (rank <= top1Count) {
-          coins = DAILY_TOP1_COINS;
-          tickets = 2;
-        } else if (rank <= top3Count) {
-          coins = DAILY_TOP3_COINS;
-          tickets = 1;
-        } else if (rank <= top10Count) {
-          coins = DAILY_TOP10_COINS;
-        }
-
-        if (coins > 0) {
-          const result = await grantReward({
-            telegramId: entry.telegramId,
-            rewardType: 'coins',
-            amount: coins,
-            source: 'daily',
-            periodKey
-          });
-          if (result.granted) awarded += 1;
-        }
-
-        if (tickets > 0) {
-          const result = await grantReward({
-            telegramId: entry.telegramId,
-            rewardType: 'ticket',
-            amount: tickets,
-            source: 'daily',
-            periodKey
-          });
-          if (result.granted) awarded += 1;
-        }
-      }
-    }
-
-    if (type === 'weekly') {
-      for (let i = 0; i < entries.length; i += 1) {
-        const rank = i + 1;
-        const entry = entries[i];
-
-        if (rank === 1) {
-          const alreadyAwarded = await getMonthlyStarsAwarded(entry.telegramId);
-          const remaining = Math.max(0, MAX_STARS_PER_USER_PER_MONTH - alreadyAwarded);
-          const starsToGrant = Math.min(remaining, WEEKLY_RANK1_STARS);
-
-          if (starsToGrant > 0) {
-            const result = await grantReward({
-              telegramId: entry.telegramId,
-              rewardType: 'stars',
-              amount: starsToGrant,
-              source: 'weekly',
-              periodKey
-            });
-            if (result.granted) awarded += 1;
-            if (result.granted) {
-              const payout = await queueStarsPayout({
-                telegramId: entry.telegramId,
-                amount: starsToGrant,
-                source: 'weekly',
-                periodKey
-              });
-              await processStarsPayout(payout);
-            }
-          } else {
-            await SuspiciousLog.create({
-              telegramId: entry.telegramId,
-              reason: 'stars_cap_reached',
-              context: { periodKey, type: 'weekly' }
-            });
-          }
-        } else if (rank >= 2 && rank <= 5) {
-          const result = await grantReward({
-            telegramId: entry.telegramId,
-            rewardType: 'coins',
-            amount: WEEKLY_RANK2_5_COINS,
-            source: 'weekly',
-            periodKey
-          });
-          if (result.granted) awarded += 1;
-        }
-      }
-    }
-
-    if (type === 'monthly') {
-      for (let i = 0; i < entries.length; i += 1) {
-        const rank = i + 1;
-        const entry = entries[i];
-
-        if (rank === 1) {
-          const alreadyAwarded = await getMonthlyStarsAwarded(entry.telegramId);
-          const remaining = Math.max(0, MAX_STARS_PER_USER_PER_MONTH - alreadyAwarded);
-          const starsToGrant = Math.min(remaining, MONTHLY_RANK1_STARS);
-
-          if (starsToGrant > 0) {
-            const result = await grantReward({
-              telegramId: entry.telegramId,
-              rewardType: 'stars',
-              amount: starsToGrant,
-              source: 'monthly',
-              periodKey
-            });
-            if (result.granted) awarded += 1;
-            if (result.granted) {
-              const payout = await queueStarsPayout({
-                telegramId: entry.telegramId,
-                amount: starsToGrant,
-                source: 'monthly',
-                periodKey
-              });
-              await processStarsPayout(payout);
-            }
-          } else {
-            await SuspiciousLog.create({
-              telegramId: entry.telegramId,
-              reason: 'stars_cap_reached',
-              context: { periodKey, type: 'monthly' }
-            });
-          }
-        } else if (rank >= 2 && rank <= 3) {
-          const result = await grantReward({
-            telegramId: entry.telegramId,
-            rewardType: 'coins',
-            amount: MONTHLY_RANK2_3_COINS,
-            source: 'monthly',
-            periodKey
-          });
-          if (result.granted) awarded += 1;
-        }
-      }
-    }
-
-    res.json({ success: true, periodKey, awarded });
+    res.json(result);
   } catch (error) {
     console.error('Distribute rewards error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
+
+let schedulerActive = false;
+let schedulerInProgress = false;
+
+export const startLeaderboardRewardScheduler = () => {
+  if (schedulerActive) return;
+  if (process.env.LEADERBOARD_AUTO_DISTRIBUTE === 'false') return;
+
+  schedulerActive = true;
+  let lastKeys = {
+    weekly: getPeriodKey('weekly'),
+    monthly: getPeriodKey('monthly')
+  };
+
+  const runDailyAtMidnightUtc = () => {
+    const now = new Date();
+    const nextMidnightUtc = new Date(Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1,
+      0, 0, 0, 0
+    ));
+    const delayMs = Math.max(0, nextMidnightUtc.getTime() - now.getTime());
+
+    setTimeout(async () => {
+      if (schedulerInProgress) return;
+      schedulerInProgress = true;
+      try {
+        await distributeRewards({ type: 'daily', periodKey: getPreviousPeriodKey('daily') });
+      } catch (error) {
+        console.error('Daily leaderboard auto distribute error:', error);
+      } finally {
+        schedulerInProgress = false;
+      }
+
+      setInterval(async () => {
+        if (schedulerInProgress) return;
+        schedulerInProgress = true;
+        try {
+          await distributeRewards({ type: 'daily', periodKey: getPreviousPeriodKey('daily') });
+        } catch (error) {
+          console.error('Daily leaderboard auto distribute error:', error);
+        } finally {
+          schedulerInProgress = false;
+        }
+      }, 24 * 60 * 60 * 1000);
+    }, delayMs);
+  };
+
+  runDailyAtMidnightUtc();
+
+  const intervalMs = getNumber(process.env.LEADERBOARD_AUTO_DISTRIBUTE_INTERVAL_MS, 60000);
+
+  setInterval(async () => {
+    if (schedulerInProgress) return;
+    schedulerInProgress = true;
+
+    try {
+      const currentWeekly = getPeriodKey('weekly');
+      if (currentWeekly !== lastKeys.weekly) {
+        await distributeRewards({ type: 'weekly', periodKey: getPreviousPeriodKey('weekly') });
+        lastKeys.weekly = currentWeekly;
+      }
+
+      const currentMonthly = getPeriodKey('monthly');
+      if (currentMonthly !== lastKeys.monthly) {
+        await distributeRewards({ type: 'monthly', periodKey: getPreviousPeriodKey('monthly') });
+        lastKeys.monthly = currentMonthly;
+      }
+    } catch (error) {
+      console.error('Leaderboard reward scheduler error:', error);
+    } finally {
+      schedulerInProgress = false;
+    }
+  }, intervalMs);
+};
 
 router.post('/payouts/process', async (req, res) => {
   try {

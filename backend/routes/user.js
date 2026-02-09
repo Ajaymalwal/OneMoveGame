@@ -6,6 +6,7 @@ import Task from '../models/Task.js';
 import Achievement from '../models/Achievement.js';
 import { protect } from '../middleware/auth.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
+import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 
 const router = express.Router();
 
@@ -95,6 +96,10 @@ router.put('/coins', protect, async (req, res) => {
     }
 
     await user.save();
+    const delta = operation === 'add' ? amount : -amount;
+    if (delta) {
+      await updateCoinLeaderboards(user, delta);
+    }
 
     res.json({ coins: user.coins });
   } catch (error) {
@@ -151,6 +156,9 @@ router.post('/game-completion', protect, async (req, res) => {
     }
 
     await user.save();
+    if (coinsEarned) {
+      await updateCoinLeaderboards(user, coinsEarned);
+    }
 
     // Update game stats
     let stats = await GameStats.findOne({ userId: user._id });
@@ -300,6 +308,9 @@ router.post('/puzzle-completion', protect, async (req, res) => {
     user.coins += coinsEarned;
 
     await user.save();
+    if (coinsEarned) {
+      await updateCoinLeaderboards(user, coinsEarned);
+    }
 
     // Check for new achievements
     const { unlocked } = checkAchievements(user);
@@ -410,6 +421,9 @@ router.post('/complete-task', protect, async (req, res) => {
     user.coins += task.reward;
 
     await user.save();
+    if (task.reward) {
+      await updateCoinLeaderboards(user, task.reward);
+    }
 
     // Increment task completion count
     task.completionCount += 1;
@@ -459,6 +473,9 @@ router.post('/ad-task/reward', protect, async (req, res) => {
     user.adTaskStats.dailyCount += 1;
     user.coins += reward;
     await user.save();
+    if (reward) {
+      await updateCoinLeaderboards(user, reward);
+    }
 
     res.json({
       success: true,
@@ -543,6 +560,12 @@ router.post('/referral/apply', protect, async (req, res) => {
     referrer.coins += referrerReward;
 
     await Promise.all([user.save(), referrer.save()]);
+    if (referredReward) {
+      await updateCoinLeaderboards(user, referredReward);
+    }
+    if (referrerReward) {
+      await updateCoinLeaderboards(referrer, referrerReward);
+    }
 
     res.json({
       success: true,

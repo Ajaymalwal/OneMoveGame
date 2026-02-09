@@ -39,6 +39,10 @@ const dailyPuzzleAttemptSchema = new mongoose.Schema({
   attemptedAt: {
     type: Date,
     default: Date.now
+  },
+  attempts: {
+    type: Number,
+    default: 0
   }
 }, {
   timestamps: true
