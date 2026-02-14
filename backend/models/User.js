@@ -17,6 +17,10 @@ const userSchema = new mongoose.Schema({
   telegramLastName: String,
   telegramPhotoUrl: String,
   telegramLanguageCode: String,
+  telegramChatId: {
+    type: String,
+    sparse: true
+  },
   
   // Legacy auth (if needed)
   username: {

@@ -21,7 +21,8 @@
     "jsonwebtoken": "^9.0.2",
     "express-validator": "^7.0.1",
     "pino": "^9.2.0",
-    "pino-http": "^9.0.0"
+    "pino-http": "^9.0.0",
+    "node-telegram-bot-api": "^0.66.0"
   },
   "devDependencies": {
     "nodemon": "^3.0.2"

@@ -13,6 +13,7 @@ import tasksRoutes from './routes/tasks.js';
 import gameRoutes from './routes/game.js';
 import configRoutes from './routes/config.js';
 import leaderboardRoutes, { startLeaderboardRewardScheduler } from './routes/leaderboards.js';
+import { initTelegramBot, scheduleDailyBroadcast } from './services/telegramBot.js';
 
 // Load environment variables
 dotenv.config();
@@ -79,6 +80,10 @@ const server = app.listen(PORT, () => {
 });
 
 startLeaderboardRewardScheduler();
+
+// Initialize Telegram Bot
+initTelegramBot();
+scheduleDailyBroadcast();
 
 // Optional self-ping to keep free hosting awake
 const selfPingUrl = process.env.SELF_PING_URL;
