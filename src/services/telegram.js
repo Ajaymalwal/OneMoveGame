@@ -53,6 +53,14 @@ export const getTelegramUserData = () => {
 };
 
 /**
+ * Get Telegram start parameter (startapp)
+ */
+export const getTelegramStartParam = () => {
+  const tg = getTelegramWebApp();
+  return tg?.initDataUnsafe?.start_param || null;
+};
+
+/**
  * Check if running in Telegram context
  */
 export const isInTelegramContext = () => {
@@ -130,4 +138,37 @@ export const shareTelegramGame = (text = 'Check out One Move Game!') => {
   if (tg && tg.shareToChat) {
     tg.shareToChat(text);
   }
+};
+
+/**
+ * Share text via Telegram Mini App or system share
+ */
+export const shareTextWithApps = async ({ text, url } = {}) => {
+  const message = [text, url].filter(Boolean).join('\n');
+  const tg = getTelegramWebApp();
+
+  if (tg && tg.shareToChat) {
+    tg.shareToChat(message);
+    return true;
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.share) {
+    try {
+      await navigator.share({ text: message, url });
+      return true;
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url || '')}&text=${encodeURIComponent(text || '')}`;
+    window.open(shareUrl, '_blank');
+    return true;
+  }
+
+  return false;
 };

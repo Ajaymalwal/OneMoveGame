@@ -80,6 +80,29 @@ const server = app.listen(PORT, () => {
 
 startLeaderboardRewardScheduler();
 
+// Optional self-ping to keep free hosting awake
+const selfPingUrl = process.env.SELF_PING_URL;
+const selfPingIntervalMs = Number(process.env.SELF_PING_INTERVAL_MS) || 5 * 60 * 1000;
+
+if (selfPingUrl) {
+  const ping = async () => {
+    try {
+      const response = await fetch(selfPingUrl, { method: 'GET' });
+      logger.info({
+        url: selfPingUrl,
+        status: response.status
+      }, 'Self-ping succeeded');
+    } catch (error) {
+      logger.warn({ err: error, url: selfPingUrl }, 'Self-ping failed');
+    }
+  };
+
+  // Initial ping then interval
+  ping();
+  const timer = setInterval(ping, selfPingIntervalMs);
+  timer.unref();
+}
+
 // Handle server errors
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {

@@ -10,6 +10,7 @@ import DailyPuzzleScreen from './components/screens/DailyPuzzleScreen'
 import TelegramLoginScreen from './components/screens/TelegramLoginScreen'
 import TasksScreen from './components/screens/TasksScreen'
 import AdminPayoutsScreen from './components/screens/AdminPayoutsScreen'
+import HelpScreen from './components/screens/HelpScreen'
 import BottomNav from './components/BottomNav'
 import { generatePuzzle } from './utils/gameLogic'
 import {
@@ -26,6 +27,7 @@ import {
 import { configAPI, gameAPI, userAPI } from './services/api'
 import { showInterstitialAd } from './services/ads'
 import { initAnalytics, setAnalyticsUser, trackEvent, trackScreen } from './services/analytics'
+import { getTelegramStartParam } from './services/telegram'
 
 const App = () => {
   const defaultConfig = {
@@ -73,6 +75,7 @@ const App = () => {
   const analyticsReadyRef = useRef(false)
   const syncInProgressRef = useRef(false)
   const backfillCheckedRef = useRef(false)
+  const referralApplyRef = useRef(false)
   const [gameState, setGameState] = useState({
     grid: [],
     target: 0,
@@ -100,6 +103,29 @@ const App = () => {
     if (!analyticsReadyRef.current) {
       initAnalytics('G-CJVXG39BH6')
       analyticsReadyRef.current = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const startParamRaw = getTelegramStartParam()
+    const startParam = startParamRaw?.startsWith('ref_')
+      ? startParamRaw.slice(4)
+      : startParamRaw
+
+    const params = new URLSearchParams(window.location.search)
+    const refCode = params.get('ref')
+    const pendingCode = (startParam || refCode || '').trim()
+
+    if (!pendingCode) return
+
+    localStorage.setItem('pendingReferralCode', pendingCode.toUpperCase())
+
+    if (refCode) {
+      params.delete('ref')
+      const nextQuery = params.toString()
+      const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`
+      window.history.replaceState({}, '', nextUrl)
     }
   }, [])
 
@@ -341,6 +367,58 @@ const App = () => {
 
     runSync()
   }, [isAuthenticated, user, syncTick])
+
+  useEffect(() => {
+    const applyPendingReferral = async () => {
+      if (!isAuthenticated || !user || referralApplyRef.current) return
+
+      const pendingCode = localStorage.getItem('pendingReferralCode')
+      if (!pendingCode) return
+
+      if (user.referredBy) {
+        localStorage.removeItem('pendingReferralCode')
+        return
+      }
+
+      referralApplyRef.current = true
+
+      try {
+        const response = await userAPI.applyReferralCode(pendingCode)
+        if (response?.data?.success) {
+          localStorage.removeItem('pendingReferralCode')
+          setProfileRefreshTick(prev => prev + 1)
+          const profileResponse = await userAPI.getProfile()
+          const profile = profileResponse?.data
+          if (profile) {
+            saveUserData(profile)
+            setUser(profile)
+            setGameState(prev => ({
+              ...prev,
+              coins: profile.coins ?? prev.coins,
+              tickets: profile.tickets ?? prev.tickets,
+              stars: profile.stars ?? prev.stars,
+              currentLevel: profile.currentLevel ?? prev.currentLevel,
+              completedLevels: profile.completedLevels ?? prev.completedLevels
+            }))
+          }
+        }
+      } catch (error) {
+        const message = error?.response?.data?.message
+        if (message && [
+          'Referral already applied',
+          'Cannot use your own referral code',
+          'Referral code not found'
+        ].includes(message)) {
+          localStorage.removeItem('pendingReferralCode')
+        }
+        console.warn('Auto-apply referral failed:', error)
+      } finally {
+        referralApplyRef.current = false
+      }
+    }
+
+    applyPendingReferral()
+  }, [isAuthenticated, user])
 
   const handleLoginSuccess = (userData) => {
     // Save user data locally
@@ -848,6 +926,16 @@ const App = () => {
     setCurrentScreen('levelSelect')
   }
 
+  const handleOpenHelp = () => {
+    setCurrentScreen('help')
+    setCurrentTab('profile')
+  }
+
+  const handleCloseHelp = () => {
+    setCurrentScreen('home')
+    setCurrentTab('profile')
+  }
+
   const handleTabChange = (tab) => {
     if (tab === 'tasks') {
       setCurrentScreen('tasks')
@@ -962,6 +1050,9 @@ const App = () => {
             }}
           />
         )}
+        {currentScreen === 'help' && (
+          <HelpScreen onBack={handleCloseHelp} />
+        )}
         {currentScreen === 'home' && currentTab === 'home' && (
           <HomeScreen 
             onPlayClick={showLevelSelect} 
@@ -977,7 +1068,7 @@ const App = () => {
           <ProfileScreen 
             coins={gameState.coins} 
             user={user}
-            onLogoutClick={handleLogout}
+            onHelpClick={handleOpenHelp}
             config={gameConfig}
             refreshKey={profileRefreshTick}
           />

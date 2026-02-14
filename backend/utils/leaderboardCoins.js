@@ -47,7 +47,6 @@ export const updateCoinLeaderboards = async (user, coinDelta) => {
         type: 'daily',
         periodKey: dailyKey,
         telegramId,
-        username,
         score: 0
       },
       $set: { username },

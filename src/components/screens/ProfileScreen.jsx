@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react'
 import { userAPI } from '../../services/api'
 import { getCachedUserData, getLocalGameStats } from '../../utils/persistence'
+import { shareTextWithApps } from '../../services/telegram'
 
-const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) => {
-  const [editMode, setEditMode] = useState(false)
-  const [userName, setUserName] = useState(user?.username || 'Player')
+const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => {
+  const [displayName, setDisplayName] = useState(
+    user?.telegramUsername || user?.telegramFirstName || user?.username || 'Player'
+  )
   const [loading, setLoading] = useState(true)
   const [referralInfo, setReferralInfo] = useState(null)
   const [referralCodeInput, setReferralCodeInput] = useState('')
@@ -22,6 +24,8 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
   })
   const [achievements, setAchievements] = useState([])
   const [achievementStats, setAchievementStats] = useState({ totalUnlocked: 0, totalAvailable: 0 })
+  const [showAllAchievements, setShowAllAchievements] = useState(false)
+  const [focusedAchievement, setFocusedAchievement] = useState(null)
 
   useEffect(() => {
     const fetchProfileData = async () => {
@@ -57,9 +61,12 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
           })
         }
 
-        if (profileData.username) {
-          setUserName(profileData.username)
-        }
+        const nextDisplayName =
+          profileData.telegramUsername ||
+          profileData.telegramFirstName ||
+          profileData.username ||
+          'Player'
+        setDisplayName(nextDisplayName)
 
         if (referralResponse?.data) {
           setReferralInfo(referralResponse.data)
@@ -89,18 +96,6 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
 
     fetchProfileData()
   }, [refreshKey])
-
-  const handleSaveName = async () => {
-    if (!userName.trim()) return
-
-    try {
-      await userAPI.updateProfile({ username: userName })
-      setEditMode(false)
-    } catch (error) {
-      console.error('Error updating profile:', error)
-      alert(error.response?.data?.message || 'Failed to update name')
-    }
-  }
 
   const handleCopyReferralCode = async () => {
     if (!referralInfo?.referralCode) return
@@ -134,6 +129,25 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
     }
   }
 
+  const handleShareReferral = async () => {
+    if (!referralInfo?.referralCode) {
+      alert('Referral code is not ready yet')
+      return
+    }
+
+    const botUsernameRaw = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'onemovegamebot'
+    const botUsername = botUsernameRaw.replace('@', '')
+    const shareUrl = `https://t.me/${botUsername}?startapp=ref_${encodeURIComponent(referralInfo.referralCode)}`
+    const shareText = `Join One Move Game! Use my referral code ${referralInfo.referralCode} to get bonus coins.`
+
+    try {
+      await shareTextWithApps({ text: shareText, url: shareUrl })
+    } catch (error) {
+      console.error('Failed to share referral:', error)
+      alert('Sharing failed. Please try again.')
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex h-[100vh] items-center justify-center bg-background-light dark:bg-background-dark">
@@ -161,43 +175,9 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
           </div>
 
           {/* Name */}
-          {!editMode ? (
-            <div className="text-center mt-4">
-              <h2 className="text-2xl font-bold text-zinc-900 dark:text-white">{userName}</h2>
-              <button
-                onClick={() => setEditMode(true)}
-                className="text-sm text-primary hover:text-primary/80 font-semibold mt-1 flex items-center gap-1 mx-auto"
-              >
-                <span className="material-symbols-outlined text-[16px]">edit</span>
-                Edit Name
-              </button>
-            </div>
-          ) : (
-            <div className="mt-4 w-full max-w-xs">
-              <input
-                type="text"
-                value={userName}
-                onChange={(e) => setUserName(e.target.value)}
-                className="w-full px-4 py-2 rounded-xl border-2 border-primary bg-white dark:bg-surface-dark text-center font-bold text-zinc-900 dark:text-white focus:outline-none"
-                autoFocus
-                placeholder="Enter username"
-              />
-              <div className="flex gap-2 mt-2">
-                <button
-                  onClick={() => setEditMode(false)}
-                  className="flex-1 py-2 bg-zinc-200 dark:bg-zinc-800 text-zinc-900 dark:text-white font-bold rounded-xl hover:bg-zinc-300 dark:hover:bg-zinc-700 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSaveName}
-                  className="flex-1 py-2 bg-primary text-zinc-900 font-bold rounded-xl hover:bg-primary/90 transition-colors"
-                >
-                  Save
-                </button>
-              </div>
-            </div>
-          )}
+          <div className="text-center mt-4">
+            <h2 className="text-2xl font-bold text-zinc-900 dark:text-white">{displayName}</h2>
+          </div>
         </div>
 
         {/* Economy Display */}
@@ -248,7 +228,7 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
             </span>
           </div>
           <div className="grid grid-cols-4 gap-2">
-            {achievements.slice(0, 12).map((achievement, idx) => (
+            {(showAllAchievements ? achievements : achievements.slice(0, 12)).map((achievement, idx) => (
               <div
                 key={achievement.id}
                 className={`relative aspect-square flex flex-col items-center justify-center p-2 rounded-xl border-2 transition-all cursor-pointer group ${
@@ -257,6 +237,11 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
                     : 'bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10 opacity-40'
                 }`}
                 title={`${achievement.title}\n${achievement.description}\n${achievement.unlocked ? '✓ Unlocked' : `Progress: ${achievement.progress.percentage.toFixed(0)}%`}`}
+                onClick={() => {
+                  setFocusedAchievement((prev) =>
+                    prev?.id === achievement.id ? null : achievement
+                  )
+                }}
               >
                 <span className={`text-2xl group-hover:scale-110 transition-transform ${
                   achievement.unlocked ? '' : 'grayscale'
@@ -267,9 +252,31 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
               </div>
             ))}
           </div>
-          {achievements.length > 12 && (
-            <button className="w-full mt-3 py-2 text-sm font-semibold text-primary hover:text-primary/80 transition-colors">
-              View All ({achievements.length})
+          {focusedAchievement && (
+            <div className="mt-3 rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-surface-dark p-3 text-sm text-zinc-700 dark:text-zinc-300">
+              <div className="font-bold text-zinc-900 dark:text-white">{focusedAchievement.title}</div>
+              <div className="mt-1">{focusedAchievement.description}</div>
+              <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {focusedAchievement.unlocked
+                  ? 'Unlocked'
+                  : `Progress: ${focusedAchievement.progress.percentage.toFixed(0)}%`}
+              </div>
+            </div>
+          )}
+          {achievements.length === 26 && (
+            <button
+              className="w-full mt-3 py-2 text-sm font-semibold text-primary hover:text-primary/80 transition-colors"
+              onClick={() => {
+                setShowAllAchievements((prev) => {
+                  const next = !prev
+                  if (!next) {
+                    setFocusedAchievement(null)
+                  }
+                  return next
+                })
+              }}
+            >
+              {showAllAchievements ? 'View Less' : `View All (${achievements.length})`}
             </button>
           )}
         </div>
@@ -290,6 +297,13 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
                 Copy
               </button>
             </div>
+            <button
+              onClick={handleShareReferral}
+              className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 py-2 text-sm font-semibold text-primary hover:bg-primary/15 transition-colors"
+            >
+              <span className="material-symbols-outlined text-[18px]">ios_share</span>
+              Share with friends
+            </button>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="p-3 rounded-xl bg-zinc-100 dark:bg-white/10">
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">Referrals</p>
@@ -327,22 +341,13 @@ const ProfileScreen = ({ coins, onLogoutClick, user, config, refreshKey = 0 }) =
 
         {/* Settings Section */}
         <div className="space-y-2 mt-8">
-          <button className="w-full flex items-center gap-3 p-4 bg-white dark:bg-surface-dark rounded-2xl border border-zinc-200 dark:border-white/10 hover:border-primary/30 transition-colors">
-            <span className="material-symbols-outlined text-zinc-600 dark:text-zinc-400">settings</span>
-            <span className="font-semibold text-zinc-900 dark:text-white">Settings</span>
-            <span className="material-symbols-outlined text-zinc-400 ml-auto">chevron_right</span>
-          </button>
-          <button className="w-full flex items-center gap-3 p-4 bg-white dark:bg-surface-dark rounded-2xl border border-zinc-200 dark:border-white/10 hover:border-primary/30 transition-colors">
+          <button
+            onClick={onHelpClick}
+            className="w-full flex items-center gap-3 p-4 bg-white dark:bg-surface-dark rounded-2xl border border-zinc-200 dark:border-white/10 hover:border-primary/30 transition-colors"
+          >
             <span className="material-symbols-outlined text-zinc-600 dark:text-zinc-400">help</span>
             <span className="font-semibold text-zinc-900 dark:text-white">Help & Support</span>
             <span className="material-symbols-outlined text-zinc-400 ml-auto">chevron_right</span>
-          </button>
-          <button
-            onClick={onLogoutClick}
-            className="w-full flex items-center gap-3 p-4 bg-red-50 dark:bg-red-900/20 rounded-2xl border border-red-200 dark:border-red-700/30 hover:border-red-400 transition-colors"
-          >
-            <span className="material-symbols-outlined text-red-600 dark:text-red-400">logout</span>
-            <span className="font-semibold text-red-600 dark:text-red-400">Logout</span>
           </button>
         </div>
       </div>
