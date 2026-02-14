@@ -1,5 +1,6 @@
 import TelegramBot from 'node-telegram-bot-api';
 import User from '../models/User.js';
+import StarsPayout from '../models/StarsPayout.js';
 import pino from 'pino';
 
 const logger = pino({
@@ -8,6 +9,39 @@ const logger = pino({
 });
 
 let bot = null;
+
+/**
+ * Check if user is admin
+ */
+const isAdmin = (telegramId) => {
+  const adminIds = (process.env.TELEGRAM_ADMIN_IDS || '').split(',').map(id => id.trim());
+  return adminIds.includes(String(telegramId));
+};
+
+/**
+ * Process a single payout (simplified version for bot)
+ */
+const processSinglePayout = async (payout) => {
+  try {
+    payout.status = 'processing';
+    payout.attempts += 1;
+    payout.lastAttemptAt = new Date();
+    await payout.save();
+
+    // Here you would integrate with actual payment provider
+    // For now, mark as manual review needed
+    payout.status = 'manual';
+    payout.lastError = 'Manual review required - use admin panel';
+    await payout.save();
+
+    return { success: false, status: 'manual' };
+  } catch (error) {
+    payout.status = 'failed';
+    payout.lastError = error.message;
+    await payout.save();
+    return { success: false, status: 'failed', error: error.message };
+  }
+};
 
 /**
  * Initialize Telegram Bot
@@ -71,6 +105,142 @@ export const initTelegramBot = () => {
           chatId,
           `Something went wrong! Please try again later. 🔧`
         );
+      }
+    });
+
+    // Admin: /payouts command
+    bot.onText(/\/payouts(?:\s+(pending|paid|failed|manual|all))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const status = match[1] || 'pending';
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        const query = status === 'all' ? {} : { status };
+        const payouts = await StarsPayout.find(query)
+          .sort({ createdAt: -1 })
+          .limit(20);
+
+        if (payouts.length === 0) {
+          await bot.sendMessage(chatId, `📊 No ${status} payouts found.`);
+          return;
+        }
+
+        let message = `📊 *Stars Payouts* (${status})\n\n`;
+        payouts.forEach((p, idx) => {
+          message += `${idx + 1}. ID: \`${p._id}\`\n`;
+          message += `   User: ${p.telegramId}\n`;
+          message += `   Amount: ${p.amount} ⭐\n`;
+          message += `   Source: ${p.source} (${p.periodKey})\n`;
+          message += `   Status: *${p.status}*\n`;
+          message += `   Attempts: ${p.attempts}\n\n`;
+        });
+
+        message += `Total: ${payouts.length} records\n`;
+        message += `\nUse /process to process pending payouts`;
+
+        await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
+        logger.info({ telegramId, status }, 'Admin viewed payouts');
+      } catch (error) {
+        logger.error({ err: error, chatId }, 'Error in /payouts command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
+    // Admin: /process command
+    bot.onText(/\/process(?:\s+(\d+))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const limit = parseInt(match[1]) || 10;
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        await bot.sendMessage(chatId, `⏳ Processing up to ${limit} payouts...`);
+
+        const pending = await StarsPayout.find({
+          status: { $in: ['pending', 'failed'] },
+          attempts: { $lt: 5 }
+        })
+          .sort({ createdAt: 1 })
+          .limit(limit);
+
+        if (pending.length === 0) {
+          await bot.sendMessage(chatId, '✅ No pending payouts to process.');
+          return;
+        }
+
+        let processed = 0;
+        let manual = 0;
+        let failed = 0;
+
+        for (const payout of pending) {
+          const result = await processSinglePayout(payout);
+          processed++;
+          if (result.status === 'manual') manual++;
+          if (result.status === 'failed') failed++;
+        }
+
+        const message = 
+          `✅ *Processing Complete*\n\n` +
+          `Processed: ${processed}\n` +
+          `Manual review: ${manual}\n` +
+          `Failed: ${failed}\n\n` +
+          `Use /payouts to view updated status`;
+
+        await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
+        logger.info({ telegramId, processed, manual, failed }, 'Admin processed payouts');
+      } catch (error) {
+        logger.error({ err: error, chatId }, 'Error in /process command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
+    // Admin: /stats command
+    bot.onText(/\/stats/, async (msg) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        const [pending, paid, failed, manual, totalUsers] = await Promise.all([
+          StarsPayout.countDocuments({ status: 'pending' }),
+          StarsPayout.countDocuments({ status: 'paid' }),
+          StarsPayout.countDocuments({ status: 'failed' }),
+          StarsPayout.countDocuments({ status: 'manual' }),
+          User.countDocuments({})
+        ]);
+
+        const message = 
+          `📈 *System Stats*\n\n` +
+          `*Payouts:*\n` +
+          `Pending: ${pending}\n` +
+          `Paid: ${paid}\n` +
+          `Failed: ${failed}\n` +
+          `Manual: ${manual}\n\n` +
+          `*Users:*\n` +
+          `Total: ${totalUsers}\n\n` +
+          `Commands:\n` +
+          `/payouts [status] - View payouts\n` +
+          `/process [limit] - Process payouts\n` +
+          `/stats - View stats`;
+
+        await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
+        logger.info({ telegramId }, 'Admin viewed stats');
+      } catch (error) {
+        logger.error({ err: error, chatId }, 'Error in /stats command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
       }
     });
 

@@ -15,7 +15,14 @@ npm install node-telegram-bot-api
 TELEGRAM_BOT_TOKEN=your_actual_bot_token_here
 ```
 
-3. Restart the backend server.
+3. Set your admin Telegram ID(s) for admin commands:
+```env
+TELEGRAM_ADMIN_IDS=your_telegram_id
+```
+
+To get your Telegram ID, message [@userinfobot](https://t.me/userinfobot) on Telegram.
+
+4. Restart the backend server.
 
 ## Features
 
@@ -31,7 +38,36 @@ Every day at 8:00 AM UTC, all users receive:
 - Encouragement to check leaderboards
 - Tips to complete tasks for bonus coins
 
-### Configuration
+### 3. Admin Commands (Authorized Users Only)
+
+**`/payouts [status]`** - View stars payouts
+- Status options: `pending`, `paid`, `failed`, `manual`, `all`
+- Default: `pending`
+- Shows up to 20 most recent payouts
+- Example: `/payouts pending`
+
+**`/process [limit]`** - Process pending payouts
+- Limit: number of payouts to process (default: 10)
+- Processes pending and failed payouts
+- Returns summary of results
+- Example: `/process 25`
+
+**`/stats`** - View system statistics
+- Shows payout status counts
+- Shows total user count
+- Lists available admin commands
+
+### Authorization
+
+Admin commands require your Telegram ID to be in the `TELEGRAM_ADMIN_IDS` environment variable. Multiple admins can be added using comma-separated IDs:
+
+```env
+TELEGRAM_ADMIN_IDS=123456789,987654321,555666777
+```
+
+Unauthorized users will receive an "Admin access only" message.
+
+## Configuration
 
 The daily broadcast time is currently hardcoded to 8:00 AM UTC. To change it, edit:
 ```javascript
@@ -39,19 +75,15 @@ The daily broadcast time is currently hardcoded to 8:00 AM UTC. To change it, ed
 scheduledTime.setUTCHours(8, 0, 0, 0); // Change 8 to your desired hour
 ```
 
-### Manual Broadcast (Optional)
-
-To trigger a manual broadcast, you can add an admin endpoint or call the function directly:
-```javascript
-import { sendDailyBroadcast } from './services/telegramBot.js';
-await sendDailyBroadcast();
-```
-
 ## Testing
 
 1. Start your bot by messaging it in Telegram: `/start`
 2. Check the backend logs for confirmation
 3. The daily broadcast will run automatically at 8 AM UTC
+4. Test admin commands (if authorized):
+   - `/stats` - View system stats
+   - `/payouts` - View pending payouts
+   - `/process 5` - Process 5 payouts
 
 ## Database Changes
 
