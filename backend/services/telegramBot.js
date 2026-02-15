@@ -9,6 +9,20 @@ const logger = pino({
 });
 
 let bot = null;
+const lastAlertAt = new Map();
+
+const getAlertThrottleMs = () => {
+  const value = Number.parseInt(process.env.ALERT_THROTTLE_MS, 10);
+  return Number.isFinite(value) ? value : 5 * 60 * 1000;
+};
+
+const shouldSendAlert = (key) => {
+  const now = Date.now();
+  const last = lastAlertAt.get(key) || 0;
+  if (now - last < getAlertThrottleMs()) return false;
+  lastAlertAt.set(key, now);
+  return true;
+};
 
 /**
  * Check if user is admin
@@ -255,6 +269,31 @@ export const initTelegramBot = () => {
     logger.error({ err: error }, 'Failed to initialize Telegram bot');
     return null;
   }
+};
+
+export const sendAdminAlert = async (message, key = 'alert') => {
+  if (!shouldSendAlert(key)) return;
+
+  const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  const adminIds = (process.env.TELEGRAM_ADMIN_IDS || '')
+    .split(',')
+    .map(id => id.trim())
+    .filter(Boolean);
+
+  if (!bot) {
+    logger.warn('Admin alert skipped: bot not initialized');
+    return;
+  }
+
+  const targets = adminChatId ? [adminChatId] : adminIds;
+  if (!targets.length) {
+    logger.warn('Admin alert skipped: no admin chat configured');
+    return;
+  }
+
+  await Promise.allSettled(
+    targets.map((chatId) => bot.sendMessage(chatId, message))
+  );
 };
 
 /**

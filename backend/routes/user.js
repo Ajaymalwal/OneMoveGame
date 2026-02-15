@@ -4,7 +4,8 @@ import GameStats from '../models/GameStats.js';
 import LeaderboardEntry from '../models/LeaderboardEntry.js';
 import Task from '../models/Task.js';
 import Achievement from '../models/Achievement.js';
-import { protect } from '../middleware/auth.js';
+import SuspiciousLog from '../models/SuspiciousLog.js';
+import { protect, requireInternalOrAdmin } from '../middleware/auth.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 
@@ -49,6 +50,58 @@ const getUsername = (user) =>
 
 const getTelegramId = (user) => (user.telegramId ? String(user.telegramId) : null);
 
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+
+const normalizeChatId = (username) => {
+  if (!username) return null;
+  return username.startsWith('@') ? username : `@${username}`;
+};
+
+const verifyTelegramMembership = async (chatUsername, telegramId) => {
+  if (!TELEGRAM_BOT_TOKEN) {
+    return { ok: false, reason: 'bot_not_configured' };
+  }
+
+  const chatId = normalizeChatId(chatUsername);
+  if (!chatId) {
+    return { ok: false, reason: 'chat_not_configured' };
+  }
+
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getChatMember`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, user_id: telegramId })
+    });
+
+    const data = await response.json();
+    if (!data?.ok) {
+      return { ok: false, reason: data?.description || 'telegram_error' };
+    }
+
+    const status = data?.result?.status || 'unknown';
+    const isMember = ['member', 'administrator', 'creator'].includes(status);
+    return { ok: isMember, status };
+  } catch (error) {
+    return { ok: false, reason: error.message };
+  }
+};
+
+const logSuspicious = async (req, user, reason, context = {}) => {
+  try {
+    await SuspiciousLog.create({
+      telegramId: getTelegramId(user),
+      reason,
+      context,
+      ip: req.ip,
+      userAgent: req.headers['user-agent']
+    });
+  } catch (error) {
+    console.warn('Suspicious log failed:', error);
+  }
+};
+
+
 const generateReferralCode = () => {
   return Math.random().toString(36).slice(2, 10).toUpperCase();
 };
@@ -83,25 +136,34 @@ router.get('/profile', protect, async (req, res) => {
  * @desc    Update user coins
  * @access  Private
  */
-router.put('/coins', protect, async (req, res) => {
+router.put('/coins', protect, requireInternalOrAdmin, async (req, res) => {
   try {
-    const { amount, operation } = req.body; // operation: 'add' or 'subtract'
+    const { amount, operation, reason } = req.body; // operation: 'add' or 'subtract'
+
+    const parsedAmount = Number.parseInt(amount, 10);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ message: 'Invalid amount' });
+    }
+
+    if (!['add', 'subtract'].includes(operation)) {
+      return res.status(400).json({ message: 'Invalid operation' });
+    }
 
     const user = await User.findById(req.user._id);
     
     if (operation === 'add') {
-      user.coins += amount;
+      user.coins += parsedAmount;
     } else if (operation === 'subtract') {
-      user.coins = Math.max(0, user.coins - amount);
+      user.coins = Math.max(0, user.coins - parsedAmount);
     }
 
     await user.save();
-    const delta = operation === 'add' ? amount : -amount;
+    const delta = operation === 'add' ? parsedAmount : -parsedAmount;
     if (delta) {
       await updateCoinLeaderboards(user, delta);
     }
 
-    res.json({ coins: user.coins });
+    res.json({ coins: user.coins, reason: reason || null });
   } catch (error) {
     console.error('Update coins error:', error);
     res.status(500).json({ message: 'Server error' });
@@ -109,242 +171,30 @@ router.put('/coins', protect, async (req, res) => {
 });
 
 /**
- * @route   POST /api/user/game-completion
- * @desc    Record game completion and verify
+ * @route   POST /api/user/retry/skip
+ * @desc    Spend coins to skip retry cooldown
  * @access  Private
  */
-router.post('/game-completion', protect, async (req, res) => {
+router.post('/retry/skip', protect, async (req, res) => {
   try {
-    const { level, moves, targetReached, gridState, hintUsed, solutionAdViewed } = req.body;
-    const baseReward = getNumber(process.env.REWARD_GAME_WIN, 12);
-    const hintPenalty = getNumber(process.env.REWARD_HINT_PENALTY, 5);
-    const coinsEarned = hintUsed && !solutionAdViewed
-      ? Math.max(0, baseReward - hintPenalty)
-      : baseReward;
-
-    // Validate required fields
-    if (!level || typeof targetReached !== 'boolean' || !gridState) {
-      return res.status(400).json({ message: 'Invalid game completion data' });
-    }
-
-    // Backend verification - validate that user actually completed the game
-    // Check move count is reasonable (between 1 and 10 for a valid game)
-    if (moves < 1 || moves > 10) {
-      return res.status(400).json({ message: 'Invalid move count' });
-    }
-
-    // Verify target was actually reached
-    if (!targetReached) {
-      return res.status(400).json({ message: 'Game not completed' });
-    }
-
+    const cost = getNumber(process.env.RETRY_SKIP_COIN_COST, 10);
     const user = await User.findById(req.user._id);
-    
-    user.totalGamesPlayed += 1;
-    user.totalWins += 1;
-    user.coins += coinsEarned;
-    
-    // Add to completed levels if not already completed
-    if (!user.completedLevels.includes(level)) {
-      user.completedLevels.push(level);
-    }
-    
-    // Update current level
-    if (level >= user.currentLevel) {
-      user.currentLevel = level + 1;
-      user.level = user.currentLevel;
+
+    if (user.coins < cost) {
+      return res.status(400).json({ message: 'Insufficient coins' });
     }
 
+    user.coins = Math.max(0, user.coins - cost);
     await user.save();
-    if (coinsEarned) {
-      await updateCoinLeaderboards(user, coinsEarned);
-    }
+    await updateCoinLeaderboards(user, -cost);
 
-    // Update game stats
-    let stats = await GameStats.findOne({ userId: user._id });
-    
-    if (!stats) {
-      stats = await GameStats.create({ userId: user._id, levelStats: [] });
-    }
-
-    const levelStat = stats.levelStats.find(s => s.level === level);
-    if (levelStat) {
-      levelStat.attempts += 1;
-      levelStat.wins += 1;
-      levelStat.lastPlayed = new Date();
-    } else {
-      stats.levelStats.push({
-        level,
-        attempts: 1,
-        wins: 1,
-        losses: 0,
-        lastPlayed: new Date()
-      });
-    }
-
-    await stats.save();
-
-    // Update leaderboards on win
-    const telegramId = getTelegramId(user);
-    if (telegramId) {
-      const username = getUsername(user);
-      const dailyKey = getPeriodKey('daily');
-
-      await LeaderboardEntry.updateOne(
-        { type: 'daily', periodKey: dailyKey, telegramId },
-        {
-          $setOnInsert: {
-            type: 'daily',
-            periodKey: dailyKey,
-            telegramId,
-            username
-          },
-          $inc: { score: 1 }
-        },
-        { upsert: true }
-      );
-
-      const weeklyKey = getPeriodKey('weekly');
-      const weeklyEntry = await LeaderboardEntry.findOne({
-        type: 'weekly',
-        periodKey: weeklyKey,
-        telegramId
-      });
-
-      if (weeklyEntry) {
-        await LeaderboardEntry.updateOne(
-          { _id: weeklyEntry._id },
-          { $inc: { score: 1 }, $set: { username } }
-        );
-      }
-
-      const monthlyKey = getPeriodKey('monthly');
-      const monthlyEntry = await LeaderboardEntry.findOne({
-        type: 'monthly',
-        periodKey: monthlyKey,
-        telegramId
-      });
-
-      if (monthlyEntry) {
-        await LeaderboardEntry.updateOne(
-          { _id: monthlyEntry._id },
-          { $inc: { score: 1 }, $set: { username } }
-        );
-      }
-    }
-
-    // Check for new achievements
-    const { unlocked } = checkAchievements(user);
-    const existingAchievements = await Achievement.find({ userId: user._id });
-    const alreadyUnlocked = new Set(existingAchievements.map(a => a.achievementId));
-    const newAchievements = [];
-
-    for (const achievementId of unlocked) {
-      if (!alreadyUnlocked.has(achievementId)) {
-        await Achievement.create({ userId: user._id, achievementId });
-        const achievement = ACHIEVEMENTS[achievementId.toUpperCase()];
-        if (achievement) {
-          newAchievements.push({
-            id: achievement.id,
-            title: achievement.title,
-            icon: achievement.icon
-          });
-        }
-      }
-    }
-
-    res.json({
-      success: true,
-      coins: user.coins,
-      currentLevel: user.currentLevel,
-      completedLevels: user.completedLevels,
-      coinsEarned,
-      newAchievements
-    });
+    res.json({ coins: user.coins, cost });
   } catch (error) {
-    console.error('Game completion error:', error);
-    res.status(500).json({ message: 'Server error recording game completion' });
+    console.error('Retry skip error:', error);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 
-/**
- * @route   POST /api/user/puzzle-completion
- * @desc    Record daily puzzle completion with verification
- * @access  Private
- */
-router.post('/puzzle-completion', protect, async (req, res) => {
-  try {
-    const { puzzleId, moves, solved } = req.body;
-    const coinsEarned = getNumber(process.env.REWARD_PUZZLE_WIN, 50);
-
-    // Validate
-    if (!puzzleId || typeof solved !== 'boolean') {
-      return res.status(400).json({ message: 'Invalid puzzle data' });
-    }
-
-    // Verify puzzle was actually solved
-    if (!solved) {
-      return res.status(400).json({ message: 'Puzzle not solved' });
-    }
-
-    // Check move count is reasonable
-    if (moves < 1 || moves > 50) {
-      return res.status(400).json({ message: 'Invalid move count' });
-    }
-
-    const user = await User.findById(req.user._id);
-    
-    // Update daily puzzle stats
-    user.dailyPuzzleStats.totalPlayed += 1;
-    user.dailyPuzzleStats.totalSolved += 1;
-    user.dailyPuzzleStats.currentStreak += 1;
-    
-    // Update best streak if needed
-    if (user.dailyPuzzleStats.currentStreak > user.dailyPuzzleStats.bestStreak) {
-      user.dailyPuzzleStats.bestStreak = user.dailyPuzzleStats.currentStreak;
-    }
-    
-    user.dailyPuzzleStats.lastSolvedDate = new Date();
-    user.coins += coinsEarned;
-
-    await user.save();
-    if (coinsEarned) {
-      await updateCoinLeaderboards(user, coinsEarned);
-    }
-
-    // Check for new achievements
-    const { unlocked } = checkAchievements(user);
-    const existingAchievements = await Achievement.find({ userId: user._id });
-    const alreadyUnlocked = new Set(existingAchievements.map(a => a.achievementId));
-    const newAchievements = [];
-
-    for (const achievementId of unlocked) {
-      if (!alreadyUnlocked.has(achievementId)) {
-        await Achievement.create({ userId: user._id, achievementId });
-        const achievement = ACHIEVEMENTS[achievementId.toUpperCase()];
-        if (achievement) {
-          newAchievements.push({
-            id: achievement.id,
-            title: achievement.title,
-            icon: achievement.icon
-          });
-        }
-      }
-    }
-
-    res.json({
-      success: true,
-      coins: user.coins,
-      streak: user.dailyPuzzleStats.currentStreak,
-      bestStreak: user.dailyPuzzleStats.bestStreak,
-      coinsEarned,
-      newAchievements
-    });
-  } catch (error) {
-    console.error('Puzzle completion error:', error);
-    res.status(500).json({ message: 'Server error recording puzzle completion' });
-  }
-});
 
 /**
  * @route   GET /api/user/tasks
@@ -410,6 +260,28 @@ router.post('/complete-task', protect, async (req, res) => {
       return res.status(400).json({ message: 'Task already completed' });
     }
 
+    if (['channel', 'group'].includes(task.type)) {
+      const telegramId = getTelegramId(user);
+      if (!telegramId) {
+        return res.status(400).json({ message: 'Telegram account required' });
+      }
+
+      const chatUsername = task.type === 'channel'
+        ? task.channelUsername
+        : task.groupUsername;
+
+      const verification = await verifyTelegramMembership(chatUsername, telegramId);
+      if (!verification.ok) {
+        await logSuspicious(req, user, 'task_verification_failed', {
+          taskId,
+          taskType: task.type,
+          reason: verification.reason,
+          status: verification.status
+        });
+        return res.status(403).json({ message: 'Task verification failed' });
+      }
+    }
+
     // Add task to completed tasks
     user.completedTasks.push({
       taskId,
@@ -448,8 +320,13 @@ router.post('/complete-task', protect, async (req, res) => {
  */
 router.post('/ad-task/reward', protect, async (req, res) => {
   try {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(410).json({ message: 'Use Monetag postback in production' });
+    }
+
     const dailyLimit = getNumber(process.env.AD_TASK_DAILY_LIMIT, 5);
     const reward = getNumber(process.env.REWARD_AD_TASK, 10);
+    const minIntervalMs = getNumber(process.env.AD_TASK_MIN_INTERVAL_MS, 15000);
 
     const user = await User.findById(req.user._id);
     const todayKey = getUtcDateKey();
@@ -458,7 +335,7 @@ router.post('/ad-task/reward', protect, async (req, res) => {
       : null;
 
     if (!user.adTaskStats) {
-      user.adTaskStats = { dailyCount: 0, lastResetDate: new Date() };
+      user.adTaskStats = { dailyCount: 0, lastResetDate: new Date(), lastClaimedAt: null };
     }
 
     if (lastKey !== todayKey) {
@@ -470,7 +347,16 @@ router.post('/ad-task/reward', protect, async (req, res) => {
       return res.status(400).json({ message: 'Daily ad task limit reached' });
     }
 
+    if (user.adTaskStats.lastClaimedAt) {
+      const elapsed = Date.now() - new Date(user.adTaskStats.lastClaimedAt).getTime();
+      if (elapsed < minIntervalMs) {
+        await logSuspicious(req, user, 'ad_reward_too_fast', { elapsed, minIntervalMs });
+        return res.status(429).json({ message: 'Please wait before claiming again' });
+      }
+    }
+
     user.adTaskStats.dailyCount += 1;
+    user.adTaskStats.lastClaimedAt = new Date();
     user.coins += reward;
     await user.save();
     if (reward) {
@@ -491,6 +377,40 @@ router.post('/ad-task/reward', protect, async (req, res) => {
   }
 });
 
+/**
+ * @route   GET /api/user/ad-task/status
+ * @desc    Get daily ad task status
+ * @access  Private
+ */
+router.get('/ad-task/status', protect, async (req, res) => {
+  try {
+    const dailyLimit = getNumber(process.env.AD_TASK_DAILY_LIMIT, 5);
+    const user = await User.findById(req.user._id);
+    const todayKey = getUtcDateKey();
+    const lastKey = user.adTaskStats?.lastResetDate
+      ? getUtcDateKey(user.adTaskStats.lastResetDate)
+      : null;
+
+    if (!user.adTaskStats) {
+      user.adTaskStats = { dailyCount: 0, lastResetDate: new Date(), lastClaimedAt: null };
+    }
+
+    if (lastKey !== todayKey) {
+      user.adTaskStats.dailyCount = 0;
+      user.adTaskStats.lastResetDate = new Date();
+      await user.save();
+    }
+
+    res.json({
+      dailyCount: user.adTaskStats.dailyCount,
+      dailyLimit,
+      remaining: Math.max(0, dailyLimit - user.adTaskStats.dailyCount)
+    });
+  } catch (error) {
+    console.error('Ad task status error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
 /**
  * @route   GET /api/user/referral
  * @desc    Get referral info
@@ -603,75 +523,6 @@ router.get('/completed-tasks', protect, async (req, res) => {
     });
   } catch (error) {
     console.error('Get completed tasks error:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
-
-/**
- * @route   POST /api/user/progress
- * @desc    Update game progress
- * @access  Private
- */
-router.post('/progress', protect, async (req, res) => {
-  try {
-    const { level, won, coinsEarned } = req.body;
-
-    const user = await User.findById(req.user._id);
-    
-    user.totalGamesPlayed += 1;
-    
-    if (won) {
-      user.totalWins += 1;
-      user.coins += coinsEarned;
-      
-      // Add to completed levels if not already completed
-      if (!user.completedLevels.includes(level)) {
-        user.completedLevels.push(level);
-      }
-      
-      // Update current level
-      if (level >= user.currentLevel) {
-        user.currentLevel = level + 1;
-      }
-    } else {
-      user.totalLosses += 1;
-      user.coins += 1; // Consolation coin
-    }
-
-    await user.save();
-
-    // Update game stats
-    let stats = await GameStats.findOne({ userId: user._id });
-    
-    if (!stats) {
-      stats = await GameStats.create({ userId: user._id, levelStats: [] });
-    }
-
-    const levelStat = stats.levelStats.find(s => s.level === level);
-    if (levelStat) {
-      levelStat.attempts += 1;
-      if (won) levelStat.wins += 1;
-      else levelStat.losses += 1;
-      levelStat.lastPlayed = new Date();
-    } else {
-      stats.levelStats.push({
-        level,
-        attempts: 1,
-        wins: won ? 1 : 0,
-        losses: won ? 0 : 1,
-        lastPlayed: new Date()
-      });
-    }
-
-    await stats.save();
-
-    res.json({
-      coins: user.coins,
-      currentLevel: user.currentLevel,
-      completedLevels: user.completedLevels
-    });
-  } catch (error) {
-    console.error('Update progress error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });

@@ -63,11 +63,17 @@ export const verifyTelegramInitData = (initData) => {
     }
 
     // Development mode: Allow test token
-    const botToken = process.env.TELEGRAM_BOT_TOKEN || 'test-bot-token';
+    const botToken = process.env.TELEGRAM_BOT_TOKEN;
     const isDev = process.env.NODE_ENV === 'development';
 
+    if (!botToken && !isDev) {
+      return { isValid: false, user: null, error: 'Missing TELEGRAM_BOT_TOKEN' };
+    }
+
+    const effectiveToken = botToken || 'test-bot-token';
+
     // For development with test token, we can be lenient
-    if (isDev && botToken === 'test-bot-token') {
+    if (isDev && effectiveToken === 'test-bot-token') {
       try {
         const userStr = urlParams.get('user');
         if (userStr) {
@@ -91,7 +97,7 @@ export const verifyTelegramInitData = (initData) => {
     // Verify HMAC
     const secretKey = crypto
       .createHmac('sha256', 'WebAppData')
-      .update(botToken)
+      .update(effectiveToken)
       .digest();
 
     const hashBuffer = Buffer.from(hash, 'hex');

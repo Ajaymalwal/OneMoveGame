@@ -16,6 +16,7 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
 
   useEffect(() => {
     fetchTasks()
+    fetchAdStatus()
   }, [])
 
   useEffect(() => {
@@ -44,11 +45,52 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
     }
   }
 
+  const fetchAdStatus = async () => {
+    try {
+      const response = await userAPI.getAdTaskStatus()
+      if (response?.data) {
+        setAdTaskInfo({
+          remaining: response.data.remaining,
+          dailyLimit: response.data.dailyLimit
+        })
+      }
+    } catch (err) {
+      console.warn('Error fetching ad task status:', err)
+    }
+  }
+
+  const refreshProfileCoins = async () => {
+    try {
+      const response = await userAPI.getProfile()
+      if (response?.data?.coins !== undefined) {
+        onCoinsChange(response.data.coins)
+      }
+    } catch (err) {
+      console.warn('Error refreshing profile:', err)
+    }
+  }
+
   const handleAdTaskReward = async () => {
     setAdTaskLoading(true)
     setError(null)
     try {
       await showRewardedAd()
+
+      if (import.meta.env.PROD) {
+        setAdTaskInfo((prev) => ({
+          remaining: prev.remaining !== null
+            ? Math.max(0, prev.remaining - 1)
+            : prev.remaining,
+          dailyLimit: prev.dailyLimit ?? adTaskDailyLimit
+        }))
+        alert('✅ Ad watched. Reward will be added shortly.')
+        setTimeout(async () => {
+          await refreshProfileCoins()
+          await fetchAdStatus()
+        }, 2000)
+        return
+      }
+
       const response = await userAPI.claimAdTaskReward()
       if (response.data?.success) {
         onCoinsChange(response.data.coins)

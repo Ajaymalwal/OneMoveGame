@@ -50,6 +50,33 @@ export const generateToken = (id) => {
   });
 };
 
+const getAdminIds = () =>
+  (process.env.TELEGRAM_ADMIN_IDS || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+
+const isAdminUser = (user) => {
+  if (!user?.telegramId) return false;
+  const adminIds = getAdminIds();
+  return adminIds.includes(String(user.telegramId));
+};
+
+export const requireAdmin = (req, res, next) => {
+  if (isAdminUser(req.user)) return next();
+  return res.status(403).json({ message: 'Admin access required' });
+};
+
+export const requireInternalOrAdmin = (req, res, next) => {
+  const internalKey = process.env.INTERNAL_API_KEY;
+  const provided = req.headers['x-internal-key'];
+
+  if (internalKey && provided === internalKey) return next();
+  if (isAdminUser(req.user)) return next();
+
+  return res.status(403).json({ message: 'Forbidden' });
+};
+
 /**
  * Verify Telegram Init Data
  * Validates the data integrity using HMAC

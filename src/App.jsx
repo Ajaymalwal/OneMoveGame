@@ -270,32 +270,43 @@ const App = () => {
       try {
         for (const entry of queue) {
           try {
-            const payload = {
-              ...entry.payload,
-              moves: Math.max(1, entry.payload?.moves || 1),
-              targetReached: entry.payload?.targetReached ?? true
+            const payload = entry.payload || {}
+            if (!payload.puzzleId || !payload.move) {
+              removeOfflineGameCompletion(entry.id)
+              continue
             }
-            const response = await userAPI.completeGame(payload)
+
+            const response = await gameAPI.submitMove(
+              payload.puzzleId,
+              payload.mode || 'normal',
+              payload.move,
+              payload.timeToSolve,
+              {
+                hintUsed: payload.hintUsed,
+                solutionAdViewed: payload.solutionAdViewed
+              }
+            )
+
             const data = response?.data
             if (data?.success) {
-              if (data.coins !== undefined || data.currentLevel !== undefined || data.completedLevels) {
+              if (data.newCoins !== undefined || data.currentLevel !== undefined || data.completedLevels) {
                 setGameState(prev => ({
                   ...prev,
-                  coins: data.coins ?? prev.coins,
+                  coins: data.newCoins ?? prev.coins,
                   currentLevel: data.currentLevel ?? prev.currentLevel,
                   completedLevels: data.completedLevels ?? prev.completedLevels
                 }))
 
                 setUser(prev => (prev ? {
                   ...prev,
-                  coins: data.coins ?? prev.coins,
+                  coins: data.newCoins ?? prev.coins,
                   currentLevel: data.currentLevel ?? prev.currentLevel,
                   completedLevels: data.completedLevels ?? prev.completedLevels
                 } : prev))
 
                 if (user) {
                   updateCachedUserStats({
-                    coins: data.coins ?? user.coins,
+                    coins: data.newCoins ?? user.coins,
                     currentLevel: data.currentLevel ?? user.currentLevel,
                     completedLevels: data.completedLevels ?? user.completedLevels
                   })
@@ -338,21 +349,6 @@ const App = () => {
           backfillCheckedRef.current = true
           return
         }
-
-        const existingQueue = getOfflineGameCompletions()
-        const queuedLevels = new Set(
-          existingQueue.map(entry => entry?.payload?.level).filter(Boolean)
-        )
-
-        missingLevels.forEach((level) => {
-          if (queuedLevels.has(level)) return
-          queueOfflineGameCompletion({
-            level,
-            moves: 1,
-            targetReached: true,
-            gridState: [[0]]
-          })
-        })
 
         backfillCheckedRef.current = true
       } catch (error) {
@@ -700,111 +696,59 @@ const App = () => {
       return
     }
 
-    // Send game completion to backend for verification and update
-    try {
-      const response = await userAPI.completeGame({
-        level: level,
-        moves: Math.max(1, gameState.moveCount || 1),
-        targetReached: true,
-        gridState: gameState.grid,
-        coinsEarned: coinsWon
-      })
+    // Queue secure move submission for later sync
+    const timeToSolve = gameState.puzzleStartedAt
+      ? Date.now() - gameState.puzzleStartedAt
+      : undefined
 
-      if (response.data.success) {
-        // Update local state
-        const newCompletedLevels = response.data.completedLevels
-        const newCoins = response.data.coins
-        const nextLevel = response.data.currentLevel
+    console.warn('Submit move failed, queueing offline completion')
+    queueOfflineGameCompletion({
+      puzzleId: gameState.puzzleId,
+      mode: gameState.puzzleMode || 'normal',
+      move: gameState.lastMove,
+      timeToSolve,
+      hintUsed: gameState.hintUsed,
+      solutionAdViewed: gameState.solutionAdViewed
+    })
+    incrementPendingDailyCoins()
+    // Fallback to local update if backend fails
+    const newCompletedLevels = gameState.completedLevels.includes(level)
+      ? gameState.completedLevels
+      : [...gameState.completedLevels, level]
+    const nextLevel = level + 1
+    const newCoins = gameState.coins + coinsWon
 
-        setGameState(prev => ({
-          ...prev,
-          coins: newCoins,
-          tickets: response.data.tickets || prev.tickets,
-          stars: response.data.stars || prev.stars,
-          completedLevels: newCompletedLevels,
-          currentLevel: nextLevel,
-          coinsWon: coinsWon,
-        }))
-        setGameRetryCount(0)
+    setGameState(prev => ({
+      ...prev,
+      coins: newCoins,
+      completedLevels: newCompletedLevels,
+      currentLevel: nextLevel,
+      coinsWon: coinsWon,
+    }))
+    setGameRetryCount(0)
 
-        setUser(prev => (prev ? {
-          ...prev,
-          coins: newCoins,
-          tickets: response.data.tickets ?? prev.tickets,
-          stars: response.data.stars ?? prev.stars,
-          currentLevel: nextLevel,
-          completedLevels: newCompletedLevels
-        } : prev))
+    setUser(prev => (prev ? {
+      ...prev,
+      coins: newCoins,
+      currentLevel: nextLevel,
+      completedLevels: newCompletedLevels
+    } : prev))
 
-        // Update cache
-        if (user) {
-          updateCachedUserStats({
-            coins: newCoins,
-            tickets: response.data.tickets,
-            stars: response.data.stars,
-            currentLevel: nextLevel,
-            completedLevels: newCompletedLevels
-          })
-        }
-
-        clearRetryCooldownForLevel(level)
-
-        setCurrentScreen('win')
-        trackEvent('level_win', { level, coinsWon })
-        setProfileRefreshTick(prev => prev + 1)
-        setLeaderboardRefreshTick(prev => prev + 1)
-        updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
-      }
-    } catch (error) {
-      console.error('Error recording game completion:', error)
-      queueOfflineGameCompletion({
-        level: level,
-        moves: Math.max(1, gameState.moveCount || 1),
-        targetReached: true,
-        gridState: gameState.grid,
-        hintUsed: gameState.hintUsed,
-        solutionAdViewed: gameState.solutionAdViewed
-      })
-      incrementPendingDailyCoins()
-      // Fallback to local update if backend fails
-      const newCompletedLevels = gameState.completedLevels.includes(level)
-        ? gameState.completedLevels
-        : [...gameState.completedLevels, level]
-      const nextLevel = level + 1
-      const newCoins = gameState.coins + coinsWon
-
-      setGameState(prev => ({
-        ...prev,
-        coins: newCoins,
-        completedLevels: newCompletedLevels,
-        currentLevel: nextLevel,
-        coinsWon: coinsWon,
-      }))
-      setGameRetryCount(0)
-
-      setUser(prev => (prev ? {
-        ...prev,
+    if (user) {
+      updateCachedUserStats({
         coins: newCoins,
         currentLevel: nextLevel,
         completedLevels: newCompletedLevels
-      } : prev))
-
-      if (user) {
-        updateCachedUserStats({
-          coins: newCoins,
-          currentLevel: nextLevel,
-          completedLevels: newCompletedLevels
-        })
-      }
-
-      clearRetryCooldownForLevel(level)
-
-      setCurrentScreen('win')
-      trackEvent('level_win', { level, coinsWon })
-      setProfileRefreshTick(prev => prev + 1)
-      setLeaderboardRefreshTick(prev => prev + 1)
-      updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
+      })
     }
+
+    clearRetryCooldownForLevel(level)
+
+    setCurrentScreen('win')
+    trackEvent('level_win', { level, coinsWon })
+    setProfileRefreshTick(prev => prev + 1)
+    setLeaderboardRefreshTick(prev => prev + 1)
+    updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
   }
 
   const handleLose = async () => {
@@ -885,7 +829,7 @@ const App = () => {
     }
 
     try {
-      const response = await userAPI.updateCoins(cost, 'subtract')
+      const response = await userAPI.skipRetryWithCoins()
       if (response.data?.coins !== undefined) {
         handleCoinsChange(response.data.coins)
       } else {

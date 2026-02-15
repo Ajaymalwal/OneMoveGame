@@ -20,6 +20,7 @@
     "bcryptjs": "^2.4.3",
     "jsonwebtoken": "^9.0.2",
     "express-validator": "^7.0.1",
+    "express-rate-limit": "^7.1.5",
     "pino": "^9.2.0",
     "pino-http": "^9.0.0",
     "node-telegram-bot-api": "^0.66.0"

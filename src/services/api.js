@@ -74,13 +74,10 @@ export const gameAPI = {
 // User APIs
 export const userAPI = {
   getProfile: () => api.get('/user/profile'),
-  updateCoins: (amount, operation) => api.put('/user/coins', { amount, operation }),
-  updateProgress: (data) => api.post('/user/progress', data),
   getStats: () => api.get('/user/stats'),
   
-  // Game and Puzzle Completion
-  completeGame: (gameData) => api.post('/user/game-completion', gameData),
-  completePuzzle: (puzzleData) => api.post('/user/puzzle-completion', puzzleData),
+  // Retry skip
+  skipRetryWithCoins: () => api.post('/user/retry/skip'),
   
   // Tasks
   getTasks: () => api.get('/user/tasks'),
@@ -89,6 +86,7 @@ export const userAPI = {
 
   // Ad Tasks
   claimAdTaskReward: () => api.post('/user/ad-task/reward'),
+  getAdTaskStatus: () => api.get('/user/ad-task/status'),
 
   // Referrals
   getReferralInfo: () => api.get('/user/referral'),

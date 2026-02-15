@@ -98,7 +98,8 @@ const userSchema = new mongoose.Schema({
   // Ad Task Tracking (daily reset)
   adTaskStats: {
     dailyCount: { type: Number, default: 0 },
-    lastResetDate: Date
+    lastResetDate: Date,
+    lastClaimedAt: Date
   },
 
   // Referral System

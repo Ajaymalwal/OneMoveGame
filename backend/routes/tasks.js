@@ -1,6 +1,6 @@
 import express from 'express';
 import Task from '../models/Task.js';
-import { protect } from '../middleware/auth.js';
+import { protect, requireAdmin } from '../middleware/auth.js';
 
 const router = express.Router();
 
@@ -24,7 +24,7 @@ router.get('/', async (req, res) => {
  * @desc    Create a new task (Admin)
  * @access  Private - Admin only
  */
-router.post('/', protect, async (req, res) => {
+router.post('/', protect, requireAdmin, async (req, res) => {
   try {
     const { title, description, type, reward, channelUsername, groupUsername, miniappUrl, videoUrl, order } = req.body;
 
@@ -57,7 +57,7 @@ router.post('/', protect, async (req, res) => {
  * @desc    Update a task (Admin)
  * @access  Private - Admin only
  */
-router.put('/:id', protect, async (req, res) => {
+router.put('/:id', protect, requireAdmin, async (req, res) => {
   try {
     const { title, description, type, reward, channelUsername, groupUsername, miniappUrl, videoUrl, order, isActive } = req.body;
 
@@ -91,7 +91,7 @@ router.put('/:id', protect, async (req, res) => {
  * @desc    Delete a task (Admin)
  * @access  Private - Admin only
  */
-router.delete('/:id', protect, async (req, res) => {
+router.delete('/:id', protect, requireAdmin, async (req, res) => {
   try {
     const task = await Task.findById(req.params.id);
     if (!task) {

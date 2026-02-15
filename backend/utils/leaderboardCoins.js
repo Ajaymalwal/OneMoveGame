@@ -46,8 +46,7 @@ export const updateCoinLeaderboards = async (user, coinDelta) => {
       $setOnInsert: {
         type: 'daily',
         periodKey: dailyKey,
-        telegramId,
-        score: 0
+        telegramId
       },
       $set: { username },
       $inc: { score: coinDelta }

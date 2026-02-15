@@ -1,0 +1,129 @@
+import express from 'express';
+import User from '../models/User.js';
+import SuspiciousLog from '../models/SuspiciousLog.js';
+import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
+
+const router = express.Router();
+
+const getNumber = (value, fallback) => {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const getParam = (req, name) => req.query?.[name] ?? req.body?.[name];
+
+const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
+
+const logSuspicious = async (req, user, reason, context = {}) => {
+  try {
+    await SuspiciousLog.create({
+      telegramId: user?.telegramId ? String(user.telegramId) : null,
+      reason,
+      context,
+      ip: req.ip,
+      userAgent: req.headers['user-agent']
+    });
+  } catch (error) {
+    console.warn('Suspicious log failed:', error);
+  }
+};
+
+const resolveTelegramId = (req) => {
+  const paramName = process.env.MONETAG_USER_ID_PARAM || 'telegram_id';
+  const direct = getParam(req, paramName);
+  return direct || getParam(req, 'telegramId') || getParam(req, 'user_id') || null;
+};
+
+const verifySecret = (req) => {
+  const expected = process.env.MONETAG_POSTBACK_SECRET;
+  if (!expected) return true;
+  const paramName = process.env.MONETAG_POSTBACK_SECRET_PARAM || 'token';
+  const provided = getParam(req, paramName);
+  return provided === expected;
+};
+
+const handlePostback = async (req, res) => {
+  if (!verifySecret(req)) {
+    return res.status(403).json({ ok: false, reason: 'invalid_secret' });
+  }
+
+  const eventName = String(getParam(req, 'event') || '').toLowerCase();
+  const allowedEvents = (process.env.MONETAG_REWARD_EVENTS || 'impression,click')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (eventName && !allowedEvents.includes(eventName)) {
+    return res.status(200).json({ ok: true, status: 'ignored_event' });
+  }
+
+  const telegramId = resolveTelegramId(req);
+  if (!telegramId) {
+    return res.status(200).json({ ok: false, reason: 'missing_user' });
+  }
+
+  const user = await User.findOne({ telegramId: String(telegramId) });
+  if (!user) {
+    return res.status(200).json({ ok: false, reason: 'user_not_found' });
+  }
+
+  const dailyLimit = getNumber(process.env.AD_TASK_DAILY_LIMIT, 5);
+  const reward = getNumber(process.env.REWARD_AD_TASK, 10);
+  const minIntervalMs = getNumber(process.env.AD_TASK_MIN_INTERVAL_MS, 15000);
+  const rewardParamName = process.env.MONETAG_REWARD_PARAM || 'estimated_price';
+  const reportedReward = Number.parseFloat(getParam(req, rewardParamName));
+
+  const todayKey = getUtcDateKey();
+  const lastKey = user.adTaskStats?.lastResetDate
+    ? getUtcDateKey(user.adTaskStats.lastResetDate)
+    : null;
+
+  if (!user.adTaskStats) {
+    user.adTaskStats = { dailyCount: 0, lastResetDate: new Date(), lastClaimedAt: null };
+  }
+
+  if (lastKey !== todayKey) {
+    user.adTaskStats.dailyCount = 0;
+    user.adTaskStats.lastResetDate = new Date();
+  }
+
+  if (user.adTaskStats.dailyCount >= dailyLimit) {
+    return res.status(200).json({ ok: true, status: 'limit_reached' });
+  }
+
+  if (user.adTaskStats.lastClaimedAt) {
+    const elapsed = Date.now() - new Date(user.adTaskStats.lastClaimedAt).getTime();
+    if (elapsed < minIntervalMs) {
+      await logSuspicious(req, user, 'ad_postback_too_fast', { elapsed, minIntervalMs });
+      return res.status(200).json({ ok: true, status: 'too_fast' });
+    }
+  }
+
+  if (Number.isFinite(reportedReward) && reportedReward > reward * 2) {
+    await logSuspicious(req, user, 'ad_reward_mismatch', {
+      reportedReward,
+      expectedReward: reward
+    });
+  }
+
+  user.adTaskStats.dailyCount += 1;
+  user.adTaskStats.lastClaimedAt = new Date();
+  user.coins += reward;
+  await user.save();
+  if (reward) {
+    await updateCoinLeaderboards(user, reward);
+  }
+
+  return res.status(200).json({
+    ok: true,
+    status: 'rewarded',
+    coins: user.coins,
+    dailyCount: user.adTaskStats.dailyCount,
+    remaining: Math.max(0, dailyLimit - user.adTaskStats.dailyCount)
+  });
+};
+
+router.get('/', handlePostback);
+router.post('/', handlePostback);
+
+export default router;

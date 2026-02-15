@@ -79,9 +79,25 @@ Server will run on `http://localhost:5000`
 ### User
 
 - `GET /api/user/profile` - Get user profile
-- `PUT /api/user/coins` - Update coins
-- `POST /api/user/progress` - Update game progress
 - `GET /api/user/stats` - Get game stats
+- `POST /api/user/retry/skip` - Spend coins to skip retry cooldown
+- `GET /api/user/ad-task/status` - Get ad reward status
+
+### Ads
+
+- `GET /api/postback/monetag` - Monetag postback (server-to-server)
+
+Example Monetag postback URL:
+
+```
+https://YOUR_BACKEND_DOMAIN/api/postback/monetag?telegram_id={telegram_id}&event={event}&estimated_price={estimated_price}&token=YOUR_SECRET
+```
+
+## Migration Notes
+
+- Legacy client-trusted completion endpoints were removed: `POST /api/user/game-completion` and `POST /api/user/puzzle-completion`.
+- Clients must use the authoritative endpoints: `POST /api/game/submit-move` and `POST /api/daily-puzzle/submit`.
+- Coin mutations are internal-only and require `x-internal-key` matching `INTERNAL_API_KEY`.
 
 ## Database Schema
 
