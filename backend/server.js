@@ -15,7 +15,13 @@ import gameRoutes from './routes/game.js';
 import configRoutes from './routes/config.js';
 import monetagPostbackRoutes from './routes/monetag.js';
 import leaderboardRoutes, { startLeaderboardRewardScheduler } from './routes/leaderboards.js';
-import { initTelegramBot, scheduleDailyBroadcast, sendAdminAlert } from './services/telegramBot.js';
+import { 
+  initTelegramBot, 
+  scheduleDailyBroadcast, 
+  sendAdminAlert,
+  handleTelegramWebhook,
+  getTelegramWebhookPath
+} from './services/telegramBot.js';
 
 // Load environment variables
 dotenv.config();
@@ -100,6 +106,9 @@ app.use('/api/game', gameRoutes);
 app.use('/api/config', configRoutes);
 app.use('/api/leaderboards', leaderboardRoutes);
 app.use('/api/postback/monetag', monetagPostbackRoutes);
+
+// Telegram webhook
+app.post(getTelegramWebhookPath(), express.json(), handleTelegramWebhook);
 
 // 404 handler
 app.use((req, res) => {

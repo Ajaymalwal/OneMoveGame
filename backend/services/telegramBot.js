@@ -11,6 +11,13 @@ const logger = pino({
 let bot = null;
 const lastAlertAt = new Map();
 
+const getWebhookPath = () => process.env.TELEGRAM_WEBHOOK_PATH || '/api/telegram/webhook';
+const getWebhookUrl = () => {
+  const baseUrl = process.env.TELEGRAM_WEBHOOK_URL;
+  if (!baseUrl) return null;
+  return `${baseUrl}${getWebhookPath()}`;
+};
+
 const getAlertThrottleMs = () => {
   const value = Number.parseInt(process.env.ALERT_THROTTLE_MS, 10);
   return Number.isFinite(value) ? value : 5 * 60 * 1000;
@@ -69,7 +76,9 @@ export const initTelegramBot = () => {
   }
 
   try {
-    bot = new TelegramBot(token, { polling: true });
+    const webhookUrl = getWebhookUrl();
+    const useWebhook = Boolean(webhookUrl);
+    bot = new TelegramBot(token, { polling: !useWebhook });
     
     // Handle /start command and first-time users
     bot.onText(/\/start(.*)/, async (msg, match) => {
@@ -258,10 +267,25 @@ export const initTelegramBot = () => {
       }
     });
 
-    // Handle errors
-    bot.on('polling_error', (error) => {
-      logger.error({ err: error }, 'Telegram bot polling error');
-    });
+    if (useWebhook) {
+      const secretToken = process.env.TELEGRAM_WEBHOOK_SECRET || undefined;
+      bot.setWebHook(webhookUrl, secretToken ? { secret_token: secretToken } : undefined)
+        .then(() => {
+          logger.info({ webhookUrl }, 'Telegram bot webhook configured');
+        })
+        .catch((error) => {
+          logger.error({ err: error, webhookUrl }, 'Failed to set Telegram webhook');
+        });
+
+      bot.on('webhook_error', (error) => {
+        logger.error({ err: error }, 'Telegram bot webhook error');
+      });
+    } else {
+      // Handle errors
+      bot.on('polling_error', (error) => {
+        logger.error({ err: error }, 'Telegram bot polling error');
+      });
+    }
 
     logger.info('Telegram bot initialized successfully');
     return bot;
@@ -294,6 +318,28 @@ export const sendAdminAlert = async (message, key = 'alert') => {
   await Promise.allSettled(
     targets.map((chatId) => bot.sendMessage(chatId, message))
   );
+};
+
+export const handleTelegramWebhook = async (req, res) => {
+  if (!bot) {
+    return res.status(503).send('Bot not initialized');
+  }
+
+  const secretToken = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (secretToken) {
+    const headerToken = req.headers['x-telegram-bot-api-secret-token'];
+    if (headerToken !== secretToken) {
+      return res.status(401).send('Unauthorized');
+    }
+  }
+
+  try {
+    bot.processUpdate(req.body);
+    return res.sendStatus(200);
+  } catch (error) {
+    logger.error({ err: error }, 'Telegram webhook processing error');
+    return res.status(500).send('Webhook error');
+  }
 };
 
 /**
@@ -385,10 +431,13 @@ export const scheduleDailyBroadcast = () => {
  * Get bot instance
  */
 export const getBot = () => bot;
+export const getTelegramWebhookPath = () => getWebhookPath();
 
 export default {
   initTelegramBot,
   sendDailyBroadcast,
   scheduleDailyBroadcast,
-  getBot
+  getBot,
+  getTelegramWebhookPath,
+  handleTelegramWebhook
 };

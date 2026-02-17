@@ -618,7 +618,15 @@ const App = () => {
   }
 
   const submitMoveToBackend = async () => {
-    if (!gameState.puzzleId || !gameState.lastMove) return null
+    if (!gameState.puzzleId || !gameState.lastMove) {
+      console.warn('Submit move skipped: missing puzzleId or lastMove', {
+        puzzleId: gameState.puzzleId,
+        lastMove: gameState.lastMove,
+        puzzleSource: gameState.puzzleSource,
+        puzzleMode: gameState.puzzleMode
+      })
+      return null
+    }
 
     const timeToSolve = gameState.puzzleStartedAt
       ? Date.now() - gameState.puzzleStartedAt
