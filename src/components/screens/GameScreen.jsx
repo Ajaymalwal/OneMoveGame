@@ -87,7 +87,8 @@ const GameScreen = ({
   }, [timeLimitSeconds])
 
   useEffect(() => {
-    if (showHelpGuide) return
+    // Pause timer if help guide or puzzle guide is showing
+    if (showHelpGuide || showPuzzleGuide) return
     if (moveExecuted || timedOut) return
     if (timeLimitSeconds <= 0) return
     if (timeLeft <= 0) {
@@ -100,7 +101,7 @@ const GameScreen = ({
     }, 1000)
 
     return () => clearTimeout(timer)
-  }, [timeLeft, moveExecuted, timedOut, timeLimitSeconds, showHelpGuide])
+  }, [timeLeft, moveExecuted, timedOut, timeLimitSeconds, showHelpGuide, showPuzzleGuide])
 
   useEffect(() => {
     if (!timedOut) {
