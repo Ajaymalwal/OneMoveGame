@@ -58,7 +58,10 @@ router.get('/leaderboards', (req, res) => {
       minLevel: getNumber(process.env.WEEKLY_LEADERBOARD_MIN_LEVEL, 5),
       entryTickets: getNumber(process.env.WEEKLY_ENTRY_TICKETS, 2),
       rewards: {
-        rank1Stars: getNumber(process.env.WEEKLY_RANK1_STARS, 100),
+        rank1Ton: getNumber(
+          process.env.WEEKLY_RANK1_TON,
+          getNumber(process.env.WEEKLY_RANK1_STARS, 100)
+        ),
         rank2to5Coins: getNumber(process.env.WEEKLY_RANK2_5_COINS, 200)
       }
     },
@@ -66,13 +69,19 @@ router.get('/leaderboards', (req, res) => {
       minLevel: getNumber(process.env.MONTHLY_LEADERBOARD_MIN_LEVEL, 7),
       entryTickets: getNumber(process.env.MONTHLY_ENTRY_TICKETS, 5),
       rewards: {
-        rank1Stars: getNumber(process.env.MONTHLY_RANK1_STARS, 500),
+        rank1Ton: getNumber(
+          process.env.MONTHLY_RANK1_TON,
+          getNumber(process.env.MONTHLY_RANK1_STARS, 500)
+        ),
         rank2to3Coins: getNumber(process.env.MONTHLY_RANK2_3_COINS, 400)
       }
     },
     antiAbuse: {
       minAccountAgeDays: getNumber(process.env.LEADERBOARD_MIN_ACCOUNT_AGE_DAYS, 3),
-      maxStarsPerMonth: getNumber(process.env.MAX_STARS_PER_USER_PER_MONTH, 500)
+      maxTonPerMonth: getNumber(
+        process.env.MAX_TON_PER_USER_PER_MONTH,
+        getNumber(process.env.MAX_STARS_PER_USER_PER_MONTH, 500)
+      )
     }
   };
 

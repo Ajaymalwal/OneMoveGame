@@ -132,6 +132,50 @@ router.get('/profile', protect, async (req, res) => {
 });
 
 /**
+ * @route   POST /api/user/ton-wallet
+ * @desc    Link TON wallet address
+ * @access  Private
+ */
+router.post('/ton-wallet', protect, async (req, res) => {
+  try {
+    const { address, provider } = req.body;
+    if (!address) {
+      return res.status(400).json({ message: 'Wallet address required' });
+    }
+
+    const user = await User.findById(req.user._id);
+    user.tonWalletAddress = address;
+    user.tonWalletProvider = provider || null;
+    user.tonWalletLinkedAt = new Date();
+    await user.save();
+
+    res.json({ success: true, tonWalletAddress: user.tonWalletAddress });
+  } catch (error) {
+    console.error('Link TON wallet error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   DELETE /api/user/ton-wallet
+ * @desc    Unlink TON wallet address
+ * @access  Private
+ */
+router.delete('/ton-wallet', protect, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+    user.tonWalletAddress = null;
+    user.tonWalletProvider = null;
+    await user.save();
+
+    res.json({ success: true, tonWalletAddress: null });
+  } catch (error) {
+    console.error('Unlink TON wallet error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
  * @route   PUT /api/user/coins
  * @desc    Update user coins
  * @access  Private
@@ -549,6 +593,8 @@ router.get('/stats', protect, async (req, res) => {
       coins: user.coins,
       tickets: user.tickets || 0,
       stars: user.stars || 0,
+      tonBalance: user.tonBalance || 0,
+      tonPending: user.tonPending || 0,
       dailyPuzzleStats: user.dailyPuzzleStats,
       levelStats: gameStats ? gameStats.levelStats : []
     });

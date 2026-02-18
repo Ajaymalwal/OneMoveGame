@@ -8,7 +8,7 @@ const rewardLogSchema = new mongoose.Schema({
   },
   rewardType: {
     type: String,
-    enum: ['coins', 'ticket', 'stars'],
+    enum: ['coins', 'ticket', 'stars', 'ton'],
     required: true
   },
   amount: {

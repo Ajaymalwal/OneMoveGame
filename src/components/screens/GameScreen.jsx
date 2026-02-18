@@ -80,6 +80,7 @@ const GameScreen = ({
   }, [timeLimitSeconds])
 
   useEffect(() => {
+    if (showHelpGuide) return
     if (moveExecuted || timedOut) return
     if (timeLimitSeconds <= 0) return
     if (timeLeft <= 0) {
@@ -92,7 +93,7 @@ const GameScreen = ({
     }, 1000)
 
     return () => clearTimeout(timer)
-  }, [timeLeft, moveExecuted, timedOut, timeLimitSeconds])
+  }, [timeLeft, moveExecuted, timedOut, timeLimitSeconds, showHelpGuide])
 
   useEffect(() => {
     if (!timedOut) {
@@ -215,16 +216,18 @@ const GameScreen = ({
       else if (direction === 'down') newGrid = rotateColDown(newGrid, selectedCol)
     }
 
+    const lastMove = {
+      type: selectedRow !== null ? 'row' : 'column',
+      index: selectedRow !== null ? selectedRow : selectedCol,
+      direction
+    }
+
     setGameState(prev => ({
       ...prev,
       grid: newGrid,
       moveCount: prev.moveCount + 1,
       undoAvailable: true,
-      lastMove: {
-        type: selectedRow !== null ? 'row' : 'column',
-        index: selectedRow !== null ? selectedRow : selectedCol,
-        direction
-      }
+      lastMove
     }))
     setMoveExecuted(true)
     setShowDirections(false)
@@ -232,9 +235,9 @@ const GameScreen = ({
     // Check win condition after a short delay for animation
     setTimeout(() => {
       if (checkWinCondition(newGrid, gameState.target)) {
-        onWin()
+        onWin(lastMove)
       } else {
-        onLose()
+        onLose(lastMove)
       }
     }, 300)
   }

@@ -57,6 +57,31 @@ const userSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  tonBalance: {
+    type: Number,
+    default: 0
+  },
+  tonPending: {
+    type: Number,
+    default: 0
+  },
+  tonWalletAddress: {
+    type: String,
+    default: null,
+    index: true
+  },
+  tonWalletProvider: {
+    type: String,
+    default: null
+  },
+  tonWalletLinkedAt: {
+    type: Date,
+    default: null
+  },
+  tonLastPayoutAt: {
+    type: Date,
+    default: null
+  },
   completedLevels: [{
     type: Number
   }],

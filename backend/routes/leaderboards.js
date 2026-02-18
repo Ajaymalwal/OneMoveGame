@@ -5,10 +5,16 @@ import RewardLog from '../models/RewardLog.js';
 import SuspiciousLog from '../models/SuspiciousLog.js';
 import DailyPuzzleAttempt from '../models/DailyPuzzleAttempt.js';
 import User from '../models/User.js';
-import StarsPayout from '../models/StarsPayout.js';
+import TonPayout from '../models/TonPayout.js';
 import { protect } from '../middleware/auth.js';
 import { trackServerEvent } from '../utils/analytics.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
+import {
+  isToncenterConfigured,
+  sendTonTransfer,
+  getToncenterConfigError,
+  validateTreasuryWallet
+} from '../services/toncenter.js';
 
 const router = express.Router();
 
@@ -23,19 +29,27 @@ const MONTHLY_MIN_LEVEL = getNumber(process.env.MONTHLY_LEADERBOARD_MIN_LEVEL, 7
 const WEEKLY_ENTRY_TICKETS = getNumber(process.env.WEEKLY_ENTRY_TICKETS, 2);
 const MONTHLY_ENTRY_TICKETS = getNumber(process.env.MONTHLY_ENTRY_TICKETS, 5);
 const MIN_ACCOUNT_AGE_DAYS = getNumber(process.env.LEADERBOARD_MIN_ACCOUNT_AGE_DAYS, 3);
-const MAX_STARS_PER_USER_PER_MONTH = getNumber(process.env.MAX_STARS_PER_USER_PER_MONTH, 500);
-const STARS_PAYOUT_MODE = process.env.TELEGRAM_STARS_PAYOUT_MODE || 'manual';
-const STARS_PAYOUT_METHOD = process.env.TELEGRAM_STARS_PAYOUT_METHOD || '';
-const STARS_PAYOUT_MAX_ATTEMPTS = getNumber(process.env.TELEGRAM_STARS_PAYOUT_MAX_ATTEMPTS, 5);
-const TELEGRAM_ADMIN_CHAT_ID = process.env.TELEGRAM_ADMIN_CHAT_ID || '';
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+const MAX_TON_PER_USER_PER_MONTH = getNumber(
+  process.env.MAX_TON_PER_USER_PER_MONTH,
+  getNumber(process.env.MAX_STARS_PER_USER_PER_MONTH, 500)
+);
+const TON_WITHDRAW_THRESHOLD = Number(process.env.TON_WITHDRAW_THRESHOLD) || 1;
+const TON_WITHDRAW_FEE = Number(process.env.TON_WITHDRAW_FEE) || 0;
+const TON_PAYOUT_MODE = process.env.TON_PAYOUT_MODE || 'manual';
+const TON_PAYOUT_MAX_ATTEMPTS = getNumber(process.env.TON_PAYOUT_MAX_ATTEMPTS, 5);
 
 const DAILY_TOP10_COINS = getNumber(process.env.DAILY_REWARD_TOP10_COINS, 40);
 const DAILY_TOP3_COINS = getNumber(process.env.DAILY_REWARD_TOP3_COINS, 75);
 const DAILY_TOP1_COINS = getNumber(process.env.DAILY_REWARD_TOP1_COINS, 120);
-const WEEKLY_RANK1_STARS = getNumber(process.env.WEEKLY_RANK1_STARS, 100);
+const WEEKLY_RANK1_TON = getNumber(
+  process.env.WEEKLY_RANK1_TON,
+  getNumber(process.env.WEEKLY_RANK1_STARS, 100)
+);
 const WEEKLY_RANK2_5_COINS = getNumber(process.env.WEEKLY_RANK2_5_COINS, 200);
-const MONTHLY_RANK1_STARS = getNumber(process.env.MONTHLY_RANK1_STARS, 500);
+const MONTHLY_RANK1_TON = getNumber(
+  process.env.MONTHLY_RANK1_TON,
+  getNumber(process.env.MONTHLY_RANK1_STARS, 500)
+);
 const MONTHLY_RANK2_3_COINS = getNumber(process.env.MONTHLY_RANK2_3_COINS, 400);
 
 const SUSPICIOUS_SOLVE_THRESHOLD = getNumber(process.env.SUSPICIOUS_SOLVE_THRESHOLD, 40);
@@ -45,92 +59,64 @@ const getUsername = (user) =>
 
 const getTelegramId = (user) => (user.telegramId ? String(user.telegramId) : null);
 
-const buildStarsPayoutPayload = ({ telegramId, amount, source, periodKey }) => {
-  if (STARS_PAYOUT_METHOD === 'sendMessage') {
-    return {
-      chat_id: telegramId,
-      text: `You earned ${amount} Stars for ${source} leaderboard ${periodKey}.`
-    };
-  }
+const clampNumber = (value, fallback = 0) => {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+};
+
+const queueTonPayout = async ({ telegramId, walletAddress, amount, source, periodKey, session }) => {
+  const query = { telegramId, source, periodKey };
+  const existing = session
+    ? await TonPayout.findOne(query).session(session)
+    : await TonPayout.findOne(query);
+  if (existing) return existing;
+
+  const fee = Math.max(0, clampNumber(TON_WITHDRAW_FEE, 0));
+  const netAmount = Math.max(0, clampNumber(amount, 0) - fee);
 
   const payload = {
-    chat_id: telegramId,
-    amount,
-    currency: 'XTR',
-    description: `${source} leaderboard reward`,
-    payload: `stars:${source}:${periodKey}:${telegramId}`
-  };
-
-  return payload;
-};
-
-const sendTelegramBotRequest = async (method, payload) => {
-  if (!TELEGRAM_BOT_TOKEN || !method) {
-    return { ok: false, description: 'bot_not_configured' };
-  }
-
-  const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/${method}`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-
-  const data = await response.json();
-  return data;
-};
-
-const notifyAdminForManualPayout = async ({ telegramId, amount, source, periodKey, reason }) => {
-  if (!TELEGRAM_ADMIN_CHAT_ID) {
-    return { ok: false, description: 'admin_chat_not_configured' };
-  }
-
-  const text = `Manual Stars payout needed\nUser: ${telegramId}\nAmount: ${amount}\nSource: ${source}\nPeriod: ${periodKey}\nReason: ${reason}`;
-  return sendTelegramBotRequest('sendMessage', {
-    chat_id: TELEGRAM_ADMIN_CHAT_ID,
-    text
-  });
-};
-
-const queueStarsPayout = async ({ telegramId, amount, source, periodKey }) => {
-  const existing = await StarsPayout.findOne({ telegramId, source, periodKey });
-  if (existing) {
-    return existing;
-  }
-
-  return StarsPayout.create({
     telegramId,
+    walletAddress,
     amount,
+    fee,
+    netAmount,
     source,
     periodKey,
     status: 'pending'
-  });
+  };
+
+  if (session) {
+    const [created] = await TonPayout.create([payload], { session });
+    return created;
+  }
+
+  return TonPayout.create(payload);
 };
 
-const processStarsPayout = async (payout) => {
+const processTonPayout = async (payout) => {
   if (!payout) return { status: 'skipped', reason: 'missing' };
   if (payout.status === 'paid') return { status: 'paid' };
-  if (payout.attempts >= STARS_PAYOUT_MAX_ATTEMPTS) {
+  if (payout.attempts >= TON_PAYOUT_MAX_ATTEMPTS) {
     return { status: 'failed', reason: 'max_attempts' };
   }
 
+  if (payout.netAmount <= 0) {
+    payout.status = 'failed';
+    payout.lastError = 'net_amount_zero';
+    await payout.save();
+    return { status: 'failed', reason: payout.lastError };
+  }
+
   payout.status = 'processing';
+  payout.lastAttemptAt = new Date();
+  payout.attempts += 1;
   await payout.save();
 
-  if (STARS_PAYOUT_MODE !== 'bot' || !STARS_PAYOUT_METHOD || !TELEGRAM_BOT_TOKEN) {
-    await notifyAdminForManualPayout({
-      telegramId: payout.telegramId,
-      amount: payout.amount,
-      source: payout.source,
-      periodKey: payout.periodKey,
-      reason: 'bot_payout_unavailable'
-    });
+  if (TON_PAYOUT_MODE !== 'auto' || !isToncenterConfigured()) {
     payout.status = 'manual';
-    payout.lastError = 'bot_payout_unavailable';
-    payout.lastAttemptAt = new Date();
-    payout.attempts += 1;
+    payout.lastError = getToncenterConfigError() || 'toncenter_not_configured';
     await payout.save();
-    await trackServerEvent('stars_payout_manual', {
+    await trackServerEvent('ton_payout_manual', {
       source: payout.source,
       periodKey: payout.periodKey,
       amount: payout.amount,
@@ -140,74 +126,52 @@ const processStarsPayout = async (payout) => {
   }
 
   try {
-    const payload = buildStarsPayoutPayload({
-      telegramId: payout.telegramId,
-      amount: payout.amount,
-      source: payout.source,
-      periodKey: payout.periodKey
-    });
-    const response = await sendTelegramBotRequest(STARS_PAYOUT_METHOD, payload);
-
-    payout.lastAttemptAt = new Date();
-    payout.attempts += 1;
-    payout.providerResponse = response;
-
-    if (response?.ok) {
-      payout.status = 'paid';
-      payout.lastError = null;
+    const treasuryCheck = await validateTreasuryWallet();
+    if (!treasuryCheck.ok && treasuryCheck.reason === 'wallet_mismatch') {
+      payout.status = 'manual';
+      payout.lastError = 'treasury_wallet_mismatch';
+      payout.providerResponse = treasuryCheck;
       await payout.save();
-      await trackServerEvent('stars_payout_paid', {
-        source: payout.source,
-        periodKey: payout.periodKey,
-        amount: payout.amount,
-        attempts: payout.attempts
-      }, payout.telegramId);
-      return { status: 'paid' };
+      return { status: 'manual', reason: payout.lastError };
     }
 
-    payout.status = 'failed';
-    payout.lastError = response?.description || 'payout_failed';
-    await payout.save();
-
-    await trackServerEvent('stars_payout_failed', {
-      source: payout.source,
-      periodKey: payout.periodKey,
-      amount: payout.amount,
-      attempts: payout.attempts,
-      reason: payout.lastError
-    }, payout.telegramId);
-
-    await notifyAdminForManualPayout({
-      telegramId: payout.telegramId,
-      amount: payout.amount,
-      source: payout.source,
-      periodKey: payout.periodKey,
-      reason: payout.lastError
+    const response = await sendTonTransfer({
+      toAddress: payout.walletAddress,
+      amountTon: payout.netAmount
     });
 
-    return { status: 'failed', reason: payout.lastError };
+    payout.status = 'paid';
+    payout.lastError = null;
+    payout.providerResponse = response;
+    await payout.save();
+
+    const user = await User.findOne({ telegramId: payout.telegramId });
+    if (user) {
+      user.tonPending = Math.max(0, (user.tonPending || 0) - payout.amount);
+      await user.save();
+    }
+
+    await trackServerEvent('ton_payout_paid', {
+      source: payout.source,
+      periodKey: payout.periodKey,
+      amount: payout.amount,
+      netAmount: payout.netAmount
+    }, payout.telegramId);
+
+    return { status: 'paid' };
   } catch (error) {
-    payout.lastAttemptAt = new Date();
-    payout.attempts += 1;
     payout.status = 'failed';
     payout.lastError = error.message;
+    payout.providerResponse = { error: error.message };
     await payout.save();
 
-    await trackServerEvent('stars_payout_failed', {
+    await trackServerEvent('ton_payout_failed', {
       source: payout.source,
       periodKey: payout.periodKey,
       amount: payout.amount,
-      attempts: payout.attempts,
+      netAmount: payout.netAmount,
       reason: error.message
     }, payout.telegramId);
-
-    await notifyAdminForManualPayout({
-      telegramId: payout.telegramId,
-      amount: payout.amount,
-      source: payout.source,
-      periodKey: payout.periodKey,
-      reason: error.message
-    });
 
     return { status: 'failed', reason: error.message };
   }
@@ -366,32 +330,23 @@ const distributeRewards = async ({ type, periodKey }) => {
       const entry = entries[i];
 
       if (rank === 1) {
-        const alreadyAwarded = await getMonthlyStarsAwarded(entry.telegramId);
-        const remaining = Math.max(0, MAX_STARS_PER_USER_PER_MONTH - alreadyAwarded);
-        const starsToGrant = Math.min(remaining, WEEKLY_RANK1_STARS);
+        const alreadyAwarded = await getMonthlyTonAwarded(entry.telegramId);
+        const remaining = Math.max(0, MAX_TON_PER_USER_PER_MONTH - alreadyAwarded);
+        const tonToGrant = Math.min(remaining, WEEKLY_RANK1_TON);
 
-        if (starsToGrant > 0) {
+        if (tonToGrant > 0) {
           const result = await grantReward({
             telegramId: entry.telegramId,
-            rewardType: 'stars',
-            amount: starsToGrant,
+            rewardType: 'ton',
+            amount: tonToGrant,
             source: 'weekly',
             periodKey
           });
           if (result.granted) awarded += 1;
-          if (result.granted) {
-            const payout = await queueStarsPayout({
-              telegramId: entry.telegramId,
-              amount: starsToGrant,
-              source: 'weekly',
-              periodKey
-            });
-            await processStarsPayout(payout);
-          }
         } else {
           await SuspiciousLog.create({
             telegramId: entry.telegramId,
-            reason: 'stars_cap_reached',
+            reason: 'ton_cap_reached',
             context: { periodKey, type: 'weekly' }
           });
         }
@@ -414,32 +369,23 @@ const distributeRewards = async ({ type, periodKey }) => {
       const entry = entries[i];
 
       if (rank === 1) {
-        const alreadyAwarded = await getMonthlyStarsAwarded(entry.telegramId);
-        const remaining = Math.max(0, MAX_STARS_PER_USER_PER_MONTH - alreadyAwarded);
-        const starsToGrant = Math.min(remaining, MONTHLY_RANK1_STARS);
+        const alreadyAwarded = await getMonthlyTonAwarded(entry.telegramId);
+        const remaining = Math.max(0, MAX_TON_PER_USER_PER_MONTH - alreadyAwarded);
+        const tonToGrant = Math.min(remaining, MONTHLY_RANK1_TON);
 
-        if (starsToGrant > 0) {
+        if (tonToGrant > 0) {
           const result = await grantReward({
             telegramId: entry.telegramId,
-            rewardType: 'stars',
-            amount: starsToGrant,
+            rewardType: 'ton',
+            amount: tonToGrant,
             source: 'monthly',
             periodKey
           });
           if (result.granted) awarded += 1;
-          if (result.granted) {
-            const payout = await queueStarsPayout({
-              telegramId: entry.telegramId,
-              amount: starsToGrant,
-              source: 'monthly',
-              periodKey
-            });
-            await processStarsPayout(payout);
-          }
         } else {
           await SuspiciousLog.create({
             telegramId: entry.telegramId,
-            reason: 'stars_cap_reached',
+            reason: 'ton_cap_reached',
             context: { periodKey, type: 'monthly' }
           });
         }
@@ -479,7 +425,7 @@ const getAccountAgeDays = (user) => {
   return Math.floor(diff / 86400000);
 };
 
-const getMonthlyStarsAwarded = async (telegramId, date = new Date()) => {
+const getMonthlyTonAwarded = async (telegramId, date = new Date()) => {
   const monthStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
   const nextMonth = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
 
@@ -487,7 +433,7 @@ const getMonthlyStarsAwarded = async (telegramId, date = new Date()) => {
     {
       $match: {
         telegramId: String(telegramId),
-        rewardType: 'stars',
+        rewardType: 'ton',
         createdAt: { $gte: monthStart, $lt: nextMonth }
       }
     },
@@ -527,9 +473,41 @@ const grantReward = async ({ telegramId, rewardType, amount, source, periodKey }
         user.tickets += amount;
       } else if (rewardType === 'stars') {
         user.stars += amount;
+      } else if (rewardType === 'ton') {
+        user.tonBalance = (user.tonBalance || 0) + amount;
       }
 
       await user.save({ session });
+
+      if (rewardType === 'ton') {
+        const hasWallet = Boolean(user.tonWalletAddress);
+        const eligible = hasWallet && user.tonBalance >= TON_WITHDRAW_THRESHOLD;
+        if (eligible) {
+          const activePayout = await TonPayout.findOne({
+            telegramId: String(telegramId),
+            status: { $in: ['pending', 'processing', 'manual', 'failed'] }
+          }).session(session);
+
+          if (!activePayout) {
+            const payoutAmount = user.tonBalance;
+            const payout = await queueTonPayout({
+              telegramId: String(telegramId),
+              walletAddress: user.tonWalletAddress,
+              amount: payoutAmount,
+              source,
+              periodKey,
+              session
+            });
+
+            if (payout) {
+              user.tonBalance = Math.max(0, user.tonBalance - payoutAmount);
+              user.tonPending = (user.tonPending || 0) + payoutAmount;
+              user.tonLastPayoutAt = new Date();
+              await user.save({ session });
+            }
+          }
+        }
+      }
       if (rewardType === 'coins' && amount) {
         await updateCoinLeaderboards(user, amount);
       }
@@ -609,7 +587,9 @@ router.get('/eligibility', protect, async (req, res) => {
       balances: {
         tickets: user.tickets,
         coins: user.coins,
-        stars: user.stars
+        stars: user.stars,
+        tonBalance: user.tonBalance || 0,
+        tonPending: user.tonPending || 0
       }
     });
   } catch (error) {
@@ -687,11 +667,11 @@ router.get('/payouts', async (req, res) => {
       : { status };
 
     const [items, total] = await Promise.all([
-      StarsPayout.find(query)
+      TonPayout.find(query)
         .sort({ updatedAt: -1 })
         .skip(skip)
         .limit(limit),
-      StarsPayout.countDocuments(query)
+      TonPayout.countDocuments(query)
     ]);
 
     res.json({
@@ -782,6 +762,68 @@ router.post('/distribute/:type', async (req, res) => {
   }
 });
 
+const queueEligibleTonPayouts = async () => {
+  const eligibleUsers = await User.find({
+    tonWalletAddress: { $ne: null },
+    tonBalance: { $gte: TON_WITHDRAW_THRESHOLD }
+  });
+
+  let queued = 0;
+
+  for (const user of eligibleUsers) {
+    const telegramId = String(user.telegramId);
+    const activePayout = await TonPayout.findOne({
+      telegramId,
+      status: { $in: ['pending', 'processing', 'manual', 'failed'] }
+    });
+
+    if (activePayout) continue;
+
+    const payoutAmount = user.tonBalance;
+    if (payoutAmount <= 0) continue;
+
+    const payout = await queueTonPayout({
+      telegramId,
+      walletAddress: user.tonWalletAddress,
+      amount: payoutAmount,
+      source: 'balance',
+      periodKey: getTodayKey()
+    });
+
+    if (payout) {
+      user.tonBalance = Math.max(0, user.tonBalance - payoutAmount);
+      user.tonPending = (user.tonPending || 0) + payoutAmount;
+      user.tonLastPayoutAt = new Date();
+      await user.save();
+      queued += 1;
+    }
+  }
+
+  return queued;
+};
+
+const processPendingTonPayouts = async (limit) => {
+  const pending = await TonPayout.find({
+    status: { $in: ['pending', 'failed'] },
+    attempts: { $lt: TON_PAYOUT_MAX_ATTEMPTS }
+  })
+    .sort({ createdAt: 1 })
+    .limit(limit);
+
+  let processed = 0;
+  let paid = 0;
+  let manual = 0;
+
+  for (const payout of pending) {
+    const result = await processTonPayout(payout);
+    processed += 1;
+    if (result.status === 'paid') paid += 1;
+    if (result.status === 'manual') manual += 1;
+  }
+
+  return { processed, paid, manual };
+};
+
 let schedulerActive = false;
 let schedulerInProgress = false;
 
@@ -810,6 +852,8 @@ export const startLeaderboardRewardScheduler = () => {
       schedulerInProgress = true;
       try {
         await distributeRewards({ type: 'daily', periodKey: getPreviousPeriodKey('daily') });
+        await queueEligibleTonPayouts();
+        await processPendingTonPayouts(getNumber(process.env.TON_PAYOUT_DAILY_LIMIT, 50));
       } catch (error) {
         console.error('Daily leaderboard auto distribute error:', error);
       } finally {
@@ -821,6 +865,8 @@ export const startLeaderboardRewardScheduler = () => {
         schedulerInProgress = true;
         try {
           await distributeRewards({ type: 'daily', periodKey: getPreviousPeriodKey('daily') });
+          await queueEligibleTonPayouts();
+          await processPendingTonPayouts(getNumber(process.env.TON_PAYOUT_DAILY_LIMIT, 50));
         } catch (error) {
           console.error('Daily leaderboard auto distribute error:', error);
         } finally {
@@ -867,25 +913,8 @@ router.post('/payouts/process', async (req, res) => {
 
     const limit = getNumber(req.body?.limit || req.query.limit, 25);
 
-    const pending = await StarsPayout.find({
-      status: { $in: ['pending', 'failed'] },
-      attempts: { $lt: STARS_PAYOUT_MAX_ATTEMPTS }
-    })
-      .sort({ createdAt: 1 })
-      .limit(limit);
-
-    let processed = 0;
-    let paid = 0;
-    let manual = 0;
-
-    for (const payout of pending) {
-      const result = await processStarsPayout(payout);
-      processed += 1;
-      if (result.status === 'paid') paid += 1;
-      if (result.status === 'manual') manual += 1;
-    }
-
-    res.json({ success: true, processed, paid, manual });
+    const result = await processPendingTonPayouts(limit);
+    res.json({ success: true, ...result });
   } catch (error) {
     console.error('Process payouts error:', error);
     res.status(500).json({ message: 'Server error' });

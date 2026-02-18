@@ -112,6 +112,9 @@ router.post('/telegram', [
         coins: user.coins,
         tickets: user.tickets,
         stars: user.stars,
+        tonBalance: user.tonBalance || 0,
+        tonPending: user.tonPending || 0,
+        tonWalletAddress: user.tonWalletAddress || null,
         currentLevel: user.currentLevel,
         level: user.level,
         completedLevels: user.completedLevels,
@@ -189,6 +192,9 @@ router.post('/register', [
       coins: user.coins,
       tickets: user.tickets,
       stars: user.stars,
+      tonBalance: user.tonBalance || 0,
+      tonPending: user.tonPending || 0,
+      tonWalletAddress: user.tonWalletAddress || null,
       level: user.level,
       token: generateToken(user._id)
     });
@@ -240,6 +246,9 @@ router.post('/login', [
       level: user.level,
       tickets: user.tickets,
       stars: user.stars,
+      tonBalance: user.tonBalance || 0,
+      tonPending: user.tonPending || 0,
+      tonWalletAddress: user.tonWalletAddress || null,
       completedLevels: user.completedLevels,
       token: generateToken(user._id)
     });
@@ -271,6 +280,9 @@ router.post('/guest', async (req, res) => {
       coins: user.coins,
       tickets: user.tickets,
       stars: user.stars,
+      tonBalance: user.tonBalance || 0,
+      tonPending: user.tonPending || 0,
+      tonWalletAddress: user.tonWalletAddress || null,
       level: user.level,
       isGuest: true,
       token: generateToken(user._id)

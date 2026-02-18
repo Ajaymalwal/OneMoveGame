@@ -19,8 +19,8 @@ const HelpScreen = ({ onBack }) => {
       , answer: 'Play regularly, avoid timeouts, and use hints only when needed. Consistent wins boost your leaderboard rank.'
     },
     {
-      question: 'How do I receive stars?'
-      , answer: 'Stars are earned from leaderboard rewards and special prize payouts. Keep climbing the rankings to receive stars.'
+      question: 'How do I receive TON rewards?'
+      , answer: 'TON rewards are earned from leaderboard prizes. Keep climbing the rankings to receive TON.'
     },
     {
       question: 'What are tickets used for?'
@@ -31,12 +31,12 @@ const HelpScreen = ({ onBack }) => {
       , answer: 'You receive tickets from leaderboard eligibility and periodic rewards. Keep playing to stay eligible.'
     },
     {
-      question: 'How can I earn more stars?'
-      , answer: 'Focus on weekly and monthly rankings, since top positions award the most stars.'
+      question: 'How can I earn more TON?'
+      , answer: 'Focus on weekly and monthly rankings, since top positions award the most TON.'
     },
     {
-      question: 'How do I withdraw stars?'
-      , answer: 'Stars are automatically converted to Telegram Stars and paid out to your account. Check the leaderboard rewards section for payout status.'
+      question: 'How do I withdraw TON?'
+      , answer: 'Connect your TON wallet and payouts are queued automatically once you reach the withdrawal threshold.'
     }
   ]
 

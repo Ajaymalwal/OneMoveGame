@@ -23,7 +23,9 @@
     "express-rate-limit": "^7.1.5",
     "pino": "^9.2.0",
     "pino-http": "^9.0.0",
-    "node-telegram-bot-api": "^0.66.0"
+    "node-telegram-bot-api": "^0.66.0",
+    "@ton/crypto": "^3.2.0",
+    "@ton/ton": "^14.3.0"
   },
   "devDependencies": {
     "nodemon": "^3.0.2"

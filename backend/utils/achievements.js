@@ -302,12 +302,12 @@ export const ACHIEVEMENTS = {
 
   STAR_GAZER: {
     id: 'star_gazer',
-    title: 'Star Gazer',
-    description: 'Earn your first Telegram Star',
+    title: 'TON Starter',
+    description: 'Earn your first TON reward',
     icon: '⭐',
     category: 'economy',
-    checkProgress: (user) => user.stars >= 1,
-    getProgress: (user) => Math.min(user.stars || 0, 1),
+    checkProgress: (user) => (user.tonBalance || 0) >= 1,
+    getProgress: (user) => Math.min(user.tonBalance || 0, 1),
     maxProgress: 1
   },
 

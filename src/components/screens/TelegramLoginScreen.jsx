@@ -61,6 +61,9 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
           coins: user.coins,
           tickets: user.tickets,
           stars: user.stars,
+          tonBalance: user.tonBalance,
+          tonPending: user.tonPending,
+          tonWalletAddress: user.tonWalletAddress,
           currentLevel: user.currentLevel,
           completedLevels: user.completedLevels
         }))

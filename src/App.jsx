@@ -617,11 +617,13 @@ const App = () => {
     trackEvent('level_start', { level, isRetry, source: puzzleSource })
   }
 
-  const submitMoveToBackend = async () => {
-    if (!gameState.puzzleId || !gameState.lastMove) {
+  const submitMoveToBackend = async (moveOverride) => {
+    const moveToSubmit = moveOverride || gameState.lastMove
+
+    if (!gameState.puzzleId || !moveToSubmit) {
       console.warn('Submit move skipped: missing puzzleId or lastMove', {
         puzzleId: gameState.puzzleId,
-        lastMove: gameState.lastMove,
+        lastMove: moveToSubmit,
         puzzleSource: gameState.puzzleSource,
         puzzleMode: gameState.puzzleMode
       })
@@ -636,7 +638,7 @@ const App = () => {
       const response = await gameAPI.submitMove(
         gameState.puzzleId,
         gameState.puzzleMode || 'normal',
-        gameState.lastMove,
+        moveToSubmit,
         timeToSolve,
         {
           hintUsed: gameState.hintUsed,
@@ -650,12 +652,12 @@ const App = () => {
     }
   }
 
-  const handleWin = async () => {
+  const handleWin = async (moveOverride) => {
     const hintPenalty = gameState.hintUsed && !gameState.solutionAdViewed ? 5 : 0
     const coinsWon = Math.max(0, gameConfig.rewards.gameWinCoins - hintPenalty)
     const level = gameState.currentLevel
 
-    const serverResult = await submitMoveToBackend()
+    const serverResult = await submitMoveToBackend(moveOverride)
     if (serverResult) {
       const resolvedWin = Boolean(serverResult.won)
       const newCoins = serverResult.newCoins ?? gameState.coins
@@ -713,7 +715,7 @@ const App = () => {
     queueOfflineGameCompletion({
       puzzleId: gameState.puzzleId,
       mode: gameState.puzzleMode || 'normal',
-      move: gameState.lastMove,
+      move: moveOverride || gameState.lastMove,
       timeToSolve,
       hintUsed: gameState.hintUsed,
       solutionAdViewed: gameState.solutionAdViewed
@@ -759,10 +761,10 @@ const App = () => {
     updateLocalGameStats({ gamesDelta: 1, winsDelta: 1 })
   }
 
-  const handleLose = async () => {
+  const handleLose = async (moveOverride) => {
     const level = gameState.currentLevel
 
-    const serverResult = await submitMoveToBackend()
+    const serverResult = await submitMoveToBackend(moveOverride)
     if (serverResult) {
       const resolvedWin = Boolean(serverResult.won)
       const newCoins = serverResult.newCoins ?? gameState.coins

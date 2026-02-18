@@ -60,7 +60,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
     <div className="relative flex h-[100vh] w-full flex-col max-w-md mx-auto overflow-hidden bg-background-light dark:bg-background-dark">
       <header className="flex items-center justify-between px-6 pt-6 pb-2">
         <div>
-          <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-white">Stars Payouts</h1>
+          <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-white">TON Payouts</h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">Pending and failed payouts</p>
         </div>
         <button
@@ -123,8 +123,13 @@ const AdminPayoutsScreen = ({ onBack }) => {
               {item.source} • {item.periodKey}
             </div>
             <div className="mt-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-              {item.amount} Stars
+              {item.netAmount ?? item.amount} TON
             </div>
+            {item.fee ? (
+              <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                Fee: {item.fee} TON
+              </div>
+            ) : null}
             <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
               Attempts: {item.attempts} • Updated: {item.updatedAt ? new Date(item.updatedAt).toLocaleString() : '—'}
             </div>

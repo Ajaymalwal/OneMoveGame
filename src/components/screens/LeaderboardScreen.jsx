@@ -100,7 +100,7 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
     const parts = []
     if (reward.coins) parts.push(`${reward.coins} coins`)
     if (reward.tickets) parts.push(`${reward.tickets} tickets`)
-    if (reward.stars) parts.push(`${reward.stars} stars`)
+    if (reward.ton) parts.push(`${reward.ton} TON`)
     if (parts.length === 0) return 'No rewards for this position'
     return `Reward: ${parts.join(' + ')}`
   }
@@ -130,7 +130,7 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
   const getWeeklyReward = (rank) => {
     const rewards = leaderboardConfig?.weekly?.rewards
     if (!rewards || !rank) return null
-    if (rank === 1) return { stars: rewards.rank1Stars }
+    if (rank === 1) return { ton: rewards.rank1Ton }
     if (rank >= 2 && rank <= 5) return { coins: rewards.rank2to5Coins }
     return null
   }
@@ -138,7 +138,7 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
   const getMonthlyReward = (rank) => {
     const rewards = leaderboardConfig?.monthly?.rewards
     if (!rewards || !rank) return null
-    if (rank === 1) return { stars: rewards.rank1Stars }
+    if (rank === 1) return { ton: rewards.rank1Ton }
     if (rank >= 2 && rank <= 3) return { coins: rewards.rank2to3Coins }
     return null
   }

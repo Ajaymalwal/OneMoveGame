@@ -1,6 +1,6 @@
 import TelegramBot from 'node-telegram-bot-api';
 import User from '../models/User.js';
-import StarsPayout from '../models/StarsPayout.js';
+import TonPayout from '../models/TonPayout.js';
 import pino from 'pino';
 
 const logger = pino({
@@ -107,7 +107,7 @@ export const initTelegramBot = () => {
             `Welcome back, ${firstName}! 🎮\n\n` +
             `Level: ${user.currentLevel}\n` +
             `Coins: ${user.coins} 💰\n` +
-            `Stars: ${user.stars} ⭐\n\n` +
+            `TON: ${user.tonBalance || 0} \n\n` +
             `Ready to solve more puzzles? Open the game and keep climbing! 🚀`
           );
         } else {
@@ -118,7 +118,7 @@ export const initTelegramBot = () => {
             `Ready for a challenge? Each puzzle needs just ONE perfect move! 🧩\n\n` +
             `🎯 Solve puzzles to unlock new levels\n` +
             `💰 Earn coins and climb the leaderboard\n` +
-            `⭐ Win stars from top rankings\n\n` +
+            `💎 Earn TON from top rankings\n\n` +
             `Open the game now and start your journey! 🚀`
           );
         }
@@ -144,7 +144,7 @@ export const initTelegramBot = () => {
 
       try {
         const query = status === 'all' ? {} : { status };
-        const payouts = await StarsPayout.find(query)
+        const payouts = await TonPayout.find(query)
           .sort({ createdAt: -1 })
           .limit(20);
 
@@ -153,11 +153,11 @@ export const initTelegramBot = () => {
           return;
         }
 
-        let message = `📊 *Stars Payouts* (${status})\n\n`;
+        let message = `📊 *TON Payouts* (${status})\n\n`;
         payouts.forEach((p, idx) => {
           message += `${idx + 1}. ID: \`${p._id}\`\n`;
           message += `   User: ${p.telegramId}\n`;
-          message += `   Amount: ${p.amount} ⭐\n`;
+          message += `   Amount: ${p.netAmount ?? p.amount} TON\n`;
           message += `   Source: ${p.source} (${p.periodKey})\n`;
           message += `   Status: *${p.status}*\n`;
           message += `   Attempts: ${p.attempts}\n\n`;
@@ -188,7 +188,7 @@ export const initTelegramBot = () => {
       try {
         await bot.sendMessage(chatId, `⏳ Processing up to ${limit} payouts...`);
 
-        const pending = await StarsPayout.find({
+        const pending = await TonPayout.find({
           status: { $in: ['pending', 'failed'] },
           attempts: { $lt: 5 }
         })
@@ -238,10 +238,10 @@ export const initTelegramBot = () => {
 
       try {
         const [pending, paid, failed, manual, totalUsers] = await Promise.all([
-          StarsPayout.countDocuments({ status: 'pending' }),
-          StarsPayout.countDocuments({ status: 'paid' }),
-          StarsPayout.countDocuments({ status: 'failed' }),
-          StarsPayout.countDocuments({ status: 'manual' }),
+          TonPayout.countDocuments({ status: 'pending' }),
+          TonPayout.countDocuments({ status: 'paid' }),
+          TonPayout.countDocuments({ status: 'failed' }),
+          TonPayout.countDocuments({ status: 'manual' }),
           User.countDocuments({})
         ]);
 

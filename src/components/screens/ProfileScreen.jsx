@@ -2,6 +2,12 @@ import React, { useState, useEffect } from 'react'
 import { userAPI } from '../../services/api'
 import { getCachedUserData, getLocalGameStats } from '../../utils/persistence'
 import { shareTextWithApps } from '../../services/telegram'
+import {
+  connectTonWallet,
+  disconnectTonWallet,
+  getConnectedTonWallet,
+  onTonWalletChange
+} from '../../services/tonConnect'
 
 const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => {
   const [displayName, setDisplayName] = useState(
@@ -11,6 +17,8 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
   const [referralInfo, setReferralInfo] = useState(null)
   const [referralCodeInput, setReferralCodeInput] = useState('')
   const [applyingReferral, setApplyingReferral] = useState(false)
+  const [tonWalletAddress, setTonWalletAddress] = useState(null)
+  const [tonConnecting, setTonConnecting] = useState(false)
   const [stats, setStats] = useState({
     level: 1,
     totalGames: 0,
@@ -19,7 +27,8 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
     bestStreak: 0,
     totalCoins: coins,
     tickets: 0,
-    stars: 0,
+    tonBalance: 0,
+    tonPending: 0,
     achievements: 0,
   })
   const [achievements, setAchievements] = useState([])
@@ -49,7 +58,8 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
           bestStreak: profileData.dailyPuzzleStats?.bestStreak || 0,
           totalCoins: profileData.coins || 0,
           tickets: profileData.tickets || 0,
-          stars: profileData.stars || 0,
+          tonBalance: profileData.tonBalance || 0,
+          tonPending: profileData.tonPending || 0,
           achievements: achievementsResponse?.data?.totalUnlocked || 0,
         })
 
@@ -67,6 +77,7 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
           profileData.username ||
           'Player'
         setDisplayName(nextDisplayName)
+        setTonWalletAddress(profileData.tonWalletAddress || null)
 
         if (referralResponse?.data) {
           setReferralInfo(referralResponse.data)
@@ -87,7 +98,8 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
           winRate,
           totalCoins: cachedUser?.coins ?? prev.totalCoins,
           tickets: cachedUser?.tickets ?? prev.tickets,
-          stars: cachedUser?.stars ?? prev.stars
+          tonBalance: cachedUser?.tonBalance ?? prev.tonBalance,
+          tonPending: cachedUser?.tonPending ?? prev.tonPending
         }))
       } finally {
         setLoading(false)
@@ -104,6 +116,56 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
       alert('Referral code copied!')
     } catch (error) {
       console.error('Failed to copy referral code:', error)
+    }
+  }
+
+  useEffect(() => {
+    const wallet = getConnectedTonWallet()
+    if (wallet?.account?.address) {
+      setTonWalletAddress(wallet.account.address)
+    }
+
+    const unsubscribe = onTonWalletChange(async (nextWallet) => {
+      const address = nextWallet?.account?.address || null
+      setTonWalletAddress(address)
+
+      if (address) {
+        try {
+          await userAPI.linkTonWallet(address, nextWallet?.device?.appName)
+        } catch (error) {
+          console.error('Failed to link TON wallet:', error)
+        }
+      }
+    })
+
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe()
+    }
+  }, [])
+
+  const handleTonConnect = async () => {
+    setTonConnecting(true)
+    try {
+      await connectTonWallet()
+    } catch (error) {
+      console.error('TON wallet connect failed:', error)
+      alert('Wallet connection failed. Please try again.')
+    } finally {
+      setTonConnecting(false)
+    }
+  }
+
+  const handleTonDisconnect = async () => {
+    setTonConnecting(true)
+    try {
+      await disconnectTonWallet()
+      await userAPI.unlinkTonWallet()
+      setTonWalletAddress(null)
+    } catch (error) {
+      console.error('TON wallet disconnect failed:', error)
+      alert('Wallet disconnect failed. Please try again.')
+    } finally {
+      setTonConnecting(false)
     }
   }
 
@@ -192,11 +254,50 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
             <p className="text-xs font-semibold text-blue-700 dark:text-blue-400 uppercase mt-2">Tickets</p>
             <p className="text-2xl font-extrabold text-blue-600 dark:text-blue-300">{stats.tickets}</p>
           </div>
-          <div className="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-2xl border-2 border-purple-200 dark:border-purple-700/30 flex flex-col items-center justify-center">
-            <span className="material-symbols-outlined text-[32px] text-purple-500">star</span>
-            <p className="text-xs font-semibold text-purple-700 dark:text-purple-400 uppercase mt-2">Stars</p>
-            <p className="text-2xl font-extrabold text-purple-600 dark:text-purple-300">{stats.stars}</p>
+          <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl border-2 border-emerald-200 dark:border-emerald-700/30 flex flex-col items-center justify-center">
+            <span className="material-symbols-outlined text-[32px] text-emerald-500">account_balance_wallet</span>
+            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase mt-2">TON</p>
+            <p className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-300">{stats.tonBalance}</p>
+            {stats.tonPending > 0 && (
+              <p className="text-[10px] text-emerald-600/70 dark:text-emerald-400/70 mt-1">
+                Pending: {stats.tonPending}
+              </p>
+            )}
           </div>
+        </div>
+
+        {/* TON Wallet */}
+        <div className="mb-6 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-surface-dark p-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 uppercase font-semibold">TON Wallet</p>
+              <p className="text-sm text-zinc-900 dark:text-white mt-1">
+                {tonWalletAddress
+                  ? `${tonWalletAddress.slice(0, 6)}...${tonWalletAddress.slice(-6)}`
+                  : 'Not connected'}
+              </p>
+            </div>
+            {tonWalletAddress ? (
+              <button
+                onClick={handleTonDisconnect}
+                disabled={tonConnecting}
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-zinc-800 dark:text-zinc-100 text-sm"
+              >
+                Disconnect
+              </button>
+            ) : (
+              <button
+                onClick={handleTonConnect}
+                disabled={tonConnecting}
+                className="px-4 py-2 rounded-xl bg-emerald-500 text-white text-sm"
+              >
+                Connect
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-2">
+            Auto-withdraw triggers at {Number(import.meta.env.VITE_TON_WITHDRAW_THRESHOLD || 1)} TON.
+          </p>
         </div>
 
         {/* Stats Grid */}

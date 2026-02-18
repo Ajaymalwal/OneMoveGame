@@ -94,7 +94,11 @@ export const userAPI = {
 
   // Achievements
   getAchievements: () => api.get('/user/achievements'),
-  checkAchievements: () => api.post('/user/achievements/check')
+  checkAchievements: () => api.post('/user/achievements/check'),
+
+  // TON Wallet
+  linkTonWallet: (address, provider) => api.post('/user/ton-wallet', { address, provider }),
+  unlinkTonWallet: () => api.delete('/user/ton-wallet')
 };
 
 // Config APIs
