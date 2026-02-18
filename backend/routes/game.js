@@ -206,8 +206,8 @@ router.post('/submit-move', protect, async (req, res) => {
 
     await stats.save();
 
-    // Update leaderboards on win
-    if (isWin) {
+    // Update leaderboards on coin delta (not just wins)
+    if (coinsDelta > 0) {
       const telegramId = getTelegramId(user);
       if (telegramId) {
         const username = getUsername(user);
@@ -222,7 +222,7 @@ router.post('/submit-move', protect, async (req, res) => {
               telegramId,
               username
             },
-            $inc: { score: 1 }
+            $inc: { score: coinsDelta }
           },
           { upsert: true }
         );
@@ -237,7 +237,7 @@ router.post('/submit-move', protect, async (req, res) => {
         if (weeklyEntry) {
           await LeaderboardEntry.updateOne(
             { _id: weeklyEntry._id },
-            { $inc: { score: 1 }, $set: { username } }
+            { $inc: { score: coinsDelta }, $set: { username } }
           );
         }
 
@@ -251,7 +251,7 @@ router.post('/submit-move', protect, async (req, res) => {
         if (monthlyEntry) {
           await LeaderboardEntry.updateOne(
             { _id: monthlyEntry._id },
-            { $inc: { score: 1 }, $set: { username } }
+            { $inc: { score: coinsDelta }, $set: { username } }
           );
         }
       }
