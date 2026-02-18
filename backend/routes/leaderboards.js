@@ -727,10 +727,40 @@ router.get('/:type', protect, async (req, res) => {
       ? entries.findIndex(entry => entry.telegramId === telegramId)
       : -1;
 
+    // Get user's global position (rank in entire leaderboard, not just top 100)
+    let userGlobalPosition = null;
+    if (telegramId && userRankIndex < 0) {
+      const globalRank = await LeaderboardEntry.countDocuments({
+        type,
+        periodKey,
+        score: { $gt: entries.reduce((max, e) => Math.max(max, e.score), 0) }
+      }) + entries.length + 1;
+
+      const userEntry = await LeaderboardEntry.findOne({ type, periodKey, telegramId });
+      if (userEntry) {
+        const globalRankActual = await LeaderboardEntry.countDocuments({
+          type,
+          periodKey,
+          score: { $gt: userEntry.score }
+        }) + 1;
+
+        const mappedUser = userMap.get(telegramId) || await User.findOne({ telegramId }).select('_id telegramId currentLevel coins');
+        userGlobalPosition = {
+          rank: globalRankActual,
+          username: userEntry.username,
+          coins: userEntry.score,
+          userId: mappedUser?._id,
+          level: mappedUser?.currentLevel || 1,
+          userCoins: mappedUser?.coins || 0
+        };
+      }
+    }
+
     res.json({
       periodKey,
       entries: formatted,
-      userRank: userRankIndex >= 0 ? formatted[userRankIndex] : null
+      userRank: userRankIndex >= 0 ? formatted[userRankIndex] : null,
+      userGlobalPosition
     });
   } catch (error) {
     console.error('Get leaderboard error:', error);

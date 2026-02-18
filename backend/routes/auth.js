@@ -118,6 +118,7 @@ router.post('/telegram', [
         currentLevel: user.currentLevel,
         level: user.level,
         completedLevels: user.completedLevels,
+        onboardingCompleted: user.onboardingCompleted || false,
         dailyPuzzleStats: user.dailyPuzzleStats
       }
     });
@@ -250,6 +251,7 @@ router.post('/login', [
       tonPending: user.tonPending || 0,
       tonWalletAddress: user.tonWalletAddress || null,
       completedLevels: user.completedLevels,
+      onboardingCompleted: user.onboardingCompleted || false,
       token: generateToken(user._id)
     });
   } catch (error) {
@@ -285,6 +287,7 @@ router.post('/guest', async (req, res) => {
       tonWalletAddress: user.tonWalletAddress || null,
       level: user.level,
       isGuest: true,
+      onboardingCompleted: user.onboardingCompleted || false,
       token: generateToken(user._id)
     });
   } catch (error) {

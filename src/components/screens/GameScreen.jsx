@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import Grid from '../Grid'
 import PuzzleDebugOverlay from '../PuzzleDebugOverlay'
+import PuzzleGuide from '../PuzzleGuide'
 import RetryModal from '../RetryModal'
 import {
   rotateRowLeft,
@@ -30,6 +31,12 @@ const GameScreen = ({
   const [showDirections, setShowDirections] = useState(false)
   const [moveExecuted, setMoveExecuted] = useState(false)
   const [showHelpGuide, setShowHelpGuide] = useState(false)
+  const [showPuzzleGuide, setShowPuzzleGuide] = useState(() => {
+    // Show puzzle guide only on first puzzle (level 1) and only once
+    if (gameState?.currentLevel !== 1) return false
+    const hasSeenGuide = localStorage.getItem('puzzleGuideCompleted')
+    return !hasSeenGuide
+  })
   const [helpStep, setHelpStep] = useState(0)
   const [puzzleValidation, setPuzzleValidation] = useState(null)
   const [isShuffling, setIsShuffling] = useState(false)
@@ -321,6 +328,14 @@ const GameScreen = ({
       {/* Debug Overlay (dev only) */}
       <PuzzleDebugOverlay grid={gameState.grid} target={gameState.target} level={gameState.currentLevel} />
 
+      {/* Puzzle Guide (First puzzle only) */}
+      {showPuzzleGuide && (
+        <PuzzleGuide
+          gameState={gameState}
+          onClose={() => setShowPuzzleGuide(false)}
+          onHintAccepted={() => setShowPuzzleGuide(false)}
+        />
+      )}
 
       {/* Help Guide Modal */}
       {showHelpGuide && (
@@ -418,6 +433,18 @@ const GameScreen = ({
           >
             <span className="material-symbols-outlined text-[20px] sm:text-[24px]">help</span>
           </button>
+          {gameState.currentLevel === 1 && (
+            <button 
+              onClick={() => {
+                trackEvent('puzzle_guide_open', { level: gameState.currentLevel })
+                setShowPuzzleGuide(true)
+              }}
+              className="flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-primary/10 dark:bg-primary/10 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer text-primary border border-primary/30"
+              title="Puzzle Guide"
+            >
+              <span className="material-symbols-outlined text-[20px] sm:text-[24px]">info</span>
+            </button>
+          )}
           <button 
             onClick={onGoHome}
             className="flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white dark:bg-white/10 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer text-zinc-900 dark:text-white border border-zinc-100 dark:border-white/10"

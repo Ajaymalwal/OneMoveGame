@@ -47,6 +47,7 @@ export const saveUserData = (userData) => {
       tonWalletAddress: userData.tonWalletAddress,
       currentLevel: userData.currentLevel,
       completedLevels: userData.completedLevels,
+      onboardingCompleted: userData.onboardingCompleted,
       dailyPuzzleStats: userData.dailyPuzzleStats,
       savedAt: Date.now()
     };

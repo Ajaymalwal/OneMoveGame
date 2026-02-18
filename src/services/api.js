@@ -98,7 +98,10 @@ export const userAPI = {
 
   // TON Wallet
   linkTonWallet: (address, provider) => api.post('/user/ton-wallet', { address, provider }),
-  unlinkTonWallet: () => api.delete('/user/ton-wallet')
+  unlinkTonWallet: () => api.delete('/user/ton-wallet'),
+
+  // Onboarding
+  completeOnboarding: () => api.post('/user/complete-onboarding')
 };
 
 // Config APIs

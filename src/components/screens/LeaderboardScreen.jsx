@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { configAPI, leaderboardAPI } from '../../services/api'
 import { getCachedUserData, getPendingDailyCoins } from '../../utils/persistence'
 
@@ -8,48 +8,75 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
   const [loading, setLoading] = useState(true)
   const [currentUser, setCurrentUser] = useState(null)
   const [userRank, setUserRank] = useState(null)
+  const [userGlobalPosition, setUserGlobalPosition] = useState(null)
   const [eligibility, setEligibility] = useState(null)
   const [leaderboardConfig, setLeaderboardConfig] = useState(null)
   const [entering, setEntering] = useState(false)
+  const lastUserLevelRef = useRef(null)
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true)
+  // Fetch leaderboard data
+  const fetchLeaderboardData = useCallback(async () => {
+    try {
+      setLoading(true)
 
-        // Get current user
-        const resolvedUser = user || getCachedUserData()
-        setCurrentUser(resolvedUser)
+      // Get current user
+      const resolvedUser = user || getCachedUserData()
+      setCurrentUser(resolvedUser)
 
-        // Get eligibility data
+      // Get eligibility data (only for weekly/monthly)
+      if (activeTab !== 'daily') {
         try {
           const eligibilityResponse = await leaderboardAPI.getEligibility()
           setEligibility(eligibilityResponse.data)
         } catch (error) {
           console.warn('Eligibility check failed:', error)
         }
+      }
 
-        try {
-          const configResponse = await configAPI.getLeaderboards()
-          setLeaderboardConfig(configResponse.data)
-        } catch (error) {
-          console.warn('Leaderboard config load failed:', error)
-        }
-
-        // Get leaderboard data
-        const response = await leaderboardAPI.getLeaderboard(activeTab)
-        const data = response.data
-        setLeaderboardData(data.entries || [])
-        setUserRank(data.userRank || null)
+      try {
+        const configResponse = await configAPI.getLeaderboards()
+        setLeaderboardConfig(configResponse.data)
       } catch (error) {
-        console.error('Error fetching leaderboard:', error)
-      } finally {
-        setLoading(false)
+        console.warn('Leaderboard config load failed:', error)
+      }
+
+      // Get leaderboard data
+      const response = await leaderboardAPI.getLeaderboard(activeTab)
+      const data = response.data
+      setLeaderboardData(data.entries || [])
+      setUserRank(data.userRank || null)
+      setUserGlobalPosition(data.userGlobalPosition || null)
+    } catch (error) {
+      console.error('Error fetching leaderboard:', error)
+    } finally {
+      setLoading(false)
+    }
+  }, [activeTab, user])
+
+  // Load data on tab change or refreshKey change
+  useEffect(() => {
+    fetchLeaderboardData()
+  }, [activeTab, refreshKey, fetchLeaderboardData])
+
+  // Detect level change and re-fetch eligibility
+  useEffect(() => {
+    if (!currentUser) return
+    
+    const currentLevel = currentUser.currentLevel
+    if (lastUserLevelRef.current !== null && lastUserLevelRef.current !== currentLevel) {
+      // Level changed, re-check eligibility
+      if (activeTab !== 'daily') {
+        try {
+          leaderboardAPI.getEligibility().then((response) => {
+            setEligibility(response.data)
+          })
+        } catch (error) {
+          console.warn('Eligibility re-check failed:', error)
+        }
       }
     }
-
-    fetchData()
-  }, [activeTab, refreshKey, user])
+    lastUserLevelRef.current = currentLevel
+  }, [currentUser?.currentLevel, activeTab])
 
   const handleEnterLeaderboard = async () => {
     if (!eligibility) return
@@ -217,6 +244,13 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                   {entering ? 'Entering...' : `Enter (${eligibility[activeTab]?.ticketsRequired || 0} tickets)`}
                 </button>
               )
+            ) : currentUser && currentUser.currentLevel >= eligibility[activeTab]?.minLevel ? (
+              // User has reached required level but not yet eligible (maybe tickets)
+              <div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-200 dark:border-blue-700/30">
+                <p className="text-sm font-semibold text-blue-700 dark:text-blue-400">
+                  ✓ Unlocked • Level {eligibility[activeTab]?.minLevel || '?'} reached
+                </p>
+              </div>
             ) : (
               <div className="p-3 bg-zinc-100 dark:bg-white/5 rounded-xl border border-zinc-200 dark:border-white/10">
                 <p className="text-sm font-semibold text-zinc-600 dark:text-zinc-400">
@@ -317,14 +351,16 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
           </div>
         )}
 
-        {/* Your Position (if not in top view or just summary) */}
-        {(userRank || pendingDailyCoins > 0) && (
+        {/* Your Position (always show) */}
+        {(userRank || userGlobalPosition || pendingDailyCoins > 0) && (
           <div className="mt-8 pt-4 border-t border-zinc-200 dark:border-white/10">
             <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-3">Your Position</p>
             <div className="flex items-center gap-4 p-4 rounded-2xl border transition-all bg-primary/10 dark:bg-primary/5 border-primary/30 dark:border-primary/20">
               {/* Rank */}
               <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-full bg-zinc-100 dark:bg-white/10 font-bold text-sm">
-                <span className="text-zinc-600 dark:text-zinc-400">{userRank?.rank ?? '—'}</span>
+                <span className="text-zinc-600 dark:text-zinc-400">
+                  {userRank?.rank ?? userGlobalPosition?.rank ?? '—'}
+                </span>
               </div>
 
               {/* Avatar & Name */}
@@ -342,10 +378,10 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                 )}
                 <div>
                   <p className="font-bold text-zinc-900 dark:text-white truncate">
-                    {userRank?.username || currentUser?.username || 'You'}
+                    {userRank?.username || userGlobalPosition?.username || currentUser?.username || 'You'}
                   </p>
                   <div className="flex items-center gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-                    <span>Level {userRank?.level || currentUser?.currentLevel || 1}</span>
+                    <span>Level {userRank?.level || userGlobalPosition?.level || currentUser?.currentLevel || 1}</span>
                     <span>•</span>
                     <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
                       <span className="material-symbols-outlined text-[12px]">monetization_on</span>
@@ -355,7 +391,10 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
                     {userRank
                       ? formatRewardLabel(getRewardForRank(userRank.rank, leaderboardData.length))
-                      : 'Pending sync'}
+                      : userGlobalPosition
+                      ? `Global position: ${formatRewardLabel(getRewardForRank(userGlobalPosition.rank, leaderboardData.length))}`
+                      : activeTab === 'daily' ? 'Play to earn coins' : 'Not entered yet'
+                    }
                   </p>
                 </div>
               </div>
@@ -364,7 +403,7 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
               <div className="min-w-[72px] text-right tabular-nums">
                 <div className="flex items-center gap-1 font-mono font-bold text-primary">
                   <span className="material-symbols-outlined text-[16px]">monetization_on</span>
-                  {((userRank?.coins ?? 0) + pendingDailyCoins).toLocaleString()}
+                  {((userRank?.coins ?? userGlobalPosition?.coins ?? 0) + pendingDailyCoins).toLocaleString()}
                 </div>
               </div>
             </div>

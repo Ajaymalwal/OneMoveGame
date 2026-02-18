@@ -11,6 +11,7 @@ import TelegramLoginScreen from './components/screens/TelegramLoginScreen'
 import TasksScreen from './components/screens/TasksScreen'
 import AdminPayoutsScreen from './components/screens/AdminPayoutsScreen'
 import HelpScreen from './components/screens/HelpScreen'
+import OnboardingTour from './components/OnboardingTour'
 import BottomNav from './components/BottomNav'
 import { generatePuzzle } from './utils/gameLogic'
 import {
@@ -98,6 +99,7 @@ const App = () => {
     completedLevels: [],
     coinsWon: 0,
   })
+  const [showOnboarding, setShowOnboarding] = useState(false)
 
   useEffect(() => {
     if (!analyticsReadyRef.current) {
@@ -196,6 +198,11 @@ const App = () => {
         if (token) {
           // Check for cached user data
           const cachedUser = getCachedUserData()
+          
+          // Show onboarding if user hasn't completed it
+          if (cachedUser && !cachedUser.onboardingCompleted) {
+            setShowOnboarding(true)
+          }
 
           if (cachedUser) {
             setUser(cachedUser)
@@ -1031,6 +1038,19 @@ const App = () => {
 
       {(currentScreen === 'home' || currentScreen === 'tasks') && (
         <BottomNav currentTab={currentTab} onTabChange={handleTabChange} />
+      )}
+      
+      {/* Onboarding Tour */}
+      {showOnboarding && (
+        <OnboardingTour 
+          onComplete={() => {
+            setShowOnboarding(false)
+            // Update user state
+            const updatedUser = { ...user, onboardingCompleted: true }
+            setUser(updatedUser)
+            saveUserData(updatedUser)
+          }}
+        />
       )}
     </div>
   )

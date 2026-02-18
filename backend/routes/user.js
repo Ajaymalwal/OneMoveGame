@@ -694,4 +694,30 @@ router.post('/achievements/check', protect, async (req, res) => {
   }
 });
 
+/**
+ * @route   POST /api/user/complete-onboarding
+ * @desc    Mark user's onboarding as completed
+ * @access  Protected
+ */
+router.post('/complete-onboarding', protect, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    user.onboardingCompleted = true;
+    await user.save();
+
+    res.json({
+      success: true,
+      message: 'Onboarding completed',
+      onboardingCompleted: user.onboardingCompleted
+    });
+  } catch (error) {
+    console.error('Complete onboarding error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 export default router;
