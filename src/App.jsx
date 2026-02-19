@@ -186,76 +186,96 @@ const App = () => {
 
   // Initialize app and check for existing session
   useEffect(() => {
-    const initializeApp = async () => {
-      try {
-        const configResponse = await configAPI.getGameplay()
-        if (configResponse?.data) {
-          setGameConfig(configResponse.data)
-        }
+    let cancelled = false
 
-        const token = localStorage.getItem('token')
-        
-        if (token) {
-          // Check for cached user data
-          const cachedUser = getCachedUserData()
-          
-          // Show onboarding if user hasn't completed it
-          if (cachedUser && !cachedUser.onboardingCompleted) {
+    const applyProfileState = (profile) => {
+      if (!profile || cancelled) return
+
+      saveUserData(profile)
+      setUser(profile)
+      setGameState(prev => ({
+        ...prev,
+        coins: profile.coins ?? prev.coins,
+        tickets: profile.tickets ?? prev.tickets,
+        stars: profile.stars ?? prev.stars,
+        currentLevel: profile.currentLevel ?? prev.currentLevel,
+        completedLevels: profile.completedLevels ?? prev.completedLevels
+      }))
+      if (profile.telegramId) {
+        setAnalyticsUser(String(profile.telegramId), {
+          telegramUsername: profile.telegramUsername || undefined
+        })
+      }
+      setIsAuthenticated(true)
+    }
+
+    const initializeApp = async () => {
+      const token = localStorage.getItem('token')
+      const cachedUser = token ? getCachedUserData() : null
+
+      try {
+        if (token && cachedUser) {
+          if (!cachedUser.onboardingCompleted) {
             setShowOnboarding(true)
           }
 
-          if (cachedUser) {
-            setUser(cachedUser)
-            setGameState(prev => ({
-              ...prev,
-              coins: cachedUser.coins,
-              tickets: cachedUser.tickets || 0,
-              stars: cachedUser.stars || 0,
-              currentLevel: cachedUser.currentLevel,
-              completedLevels: cachedUser.completedLevels || []
-            }))
-            if (cachedUser.telegramId) {
-              setAnalyticsUser(String(cachedUser.telegramId), {
-                telegramUsername: cachedUser.telegramUsername || undefined
-              })
-            }
-            setIsAuthenticated(true)
+          setUser(cachedUser)
+          setGameState(prev => ({
+            ...prev,
+            coins: cachedUser.coins,
+            tickets: cachedUser.tickets || 0,
+            stars: cachedUser.stars || 0,
+            currentLevel: cachedUser.currentLevel,
+            completedLevels: cachedUser.completedLevels || []
+          }))
+          if (cachedUser.telegramId) {
+            setAnalyticsUser(String(cachedUser.telegramId), {
+              telegramUsername: cachedUser.telegramUsername || undefined
+            })
           }
+          setIsAuthenticated(true)
+          setLoading(false)
+        }
 
-          // Refresh user profile from backend for latest level/avatar
-          try {
-            const profileResponse = await userAPI.getProfile()
-            const profile = profileResponse?.data
-            if (profile) {
-              saveUserData(profile)
-              setUser(profile)
-              setGameState(prev => ({
-                ...prev,
-                coins: profile.coins ?? prev.coins,
-                tickets: profile.tickets ?? prev.tickets,
-                stars: profile.stars ?? prev.stars,
-                currentLevel: profile.currentLevel ?? prev.currentLevel,
-                completedLevels: profile.completedLevels ?? prev.completedLevels
-              }))
-              if (profile.telegramId) {
-                setAnalyticsUser(String(profile.telegramId), {
-                  telegramUsername: profile.telegramUsername || undefined
-                })
-              }
-              setIsAuthenticated(true)
+        if (!token) {
+          setLoading(false)
+        }
+
+        const configPromise = configAPI.getGameplay()
+          .then((configResponse) => {
+            if (!cancelled && configResponse?.data) {
+              setGameConfig(configResponse.data)
             }
-          } catch (error) {
-            console.warn('Profile refresh failed:', error)
+          })
+          .catch((error) => {
+            console.warn('Config refresh failed:', error)
+          })
+
+        if (token) {
+          const profilePromise = userAPI.getProfile()
+            .then((profileResponse) => {
+              applyProfileState(profileResponse?.data)
+            })
+            .catch((error) => {
+              console.warn('Profile refresh failed:', error)
+            })
+
+          if (!cachedUser) {
+            await Promise.allSettled([configPromise, profilePromise])
+            if (!cancelled) setLoading(false)
           }
         }
       } catch (error) {
         console.error('Error initializing app:', error)
-      } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
 
     initializeApp()
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   useEffect(() => {

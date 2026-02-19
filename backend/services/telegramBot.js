@@ -10,6 +10,67 @@ const logger = pino({
 
 let bot = null;
 const lastAlertAt = new Map();
+let dailyBroadcastTimer = null;
+let dailyBroadcastSchedulerStarted = false;
+
+const getBroadcastTimeZone = () => process.env.TELEGRAM_BROADCAST_TIMEZONE || 'Asia/Kolkata';
+
+const getBroadcastHour = () => {
+  const value = Number.parseInt(process.env.TELEGRAM_BROADCAST_HOUR || '8', 10);
+  if (!Number.isFinite(value)) return 8;
+  return Math.min(23, Math.max(0, value));
+};
+
+const getBroadcastMinute = () => {
+  const value = Number.parseInt(process.env.TELEGRAM_BROADCAST_MINUTE || '0', 10);
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(59, Math.max(0, value));
+};
+
+const getTimePartsInZone = (date, timeZone) => {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  });
+
+  const parts = formatter.formatToParts(date);
+  const value = (type) => Number(parts.find((p) => p.type === type)?.value || 0);
+
+  return {
+    year: value('year'),
+    month: value('month'),
+    day: value('day'),
+    hour: value('hour'),
+    minute: value('minute'),
+    second: value('second')
+  };
+};
+
+const getZoneOffsetMinutes = (date, timeZone) => {
+  const zoned = getTimePartsInZone(date, timeZone);
+  const zonedAsUtcMs = Date.UTC(
+    zoned.year,
+    zoned.month - 1,
+    zoned.day,
+    zoned.hour,
+    zoned.minute,
+    zoned.second
+  );
+
+  return Math.round((zonedAsUtcMs - date.getTime()) / 60000);
+};
+
+const zonedDateTimeToUtc = ({ year, month, day, hour, minute }, timeZone) => {
+  const utcGuess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
+  const offsetMinutes = getZoneOffsetMinutes(utcGuess, timeZone);
+  return new Date(utcGuess.getTime() - offsetMinutes * 60000);
+};
 
 const getWebhookPath = () => process.env.TELEGRAM_WEBHOOK_PATH || '/api/telegram/webhook';
 const getWebhookUrl = () => {
@@ -398,30 +459,68 @@ export const sendDailyBroadcast = async () => {
 };
 
 /**
- * Schedule daily broadcast at 8 AM UTC
+ * Schedule daily broadcast at configured local time (default 08:00 Asia/Kolkata)
  */
 export const scheduleDailyBroadcast = () => {
+  if (dailyBroadcastSchedulerStarted) {
+    logger.info('Daily broadcast scheduler already running');
+    return;
+  }
+
+  dailyBroadcastSchedulerStarted = true;
+
   const scheduleNextBroadcast = () => {
     const now = new Date();
-    const scheduledTime = new Date();
-    scheduledTime.setUTCHours(8, 0, 0, 0);
+    const timeZone = getBroadcastTimeZone();
+    const targetHour = getBroadcastHour();
+    const targetMinute = getBroadcastMinute();
 
-    // If 8 AM today has passed, schedule for tomorrow
-    if (now >= scheduledTime) {
-      scheduledTime.setUTCDate(scheduledTime.getUTCDate() + 1);
+    const zonedNow = getTimePartsInZone(now, timeZone);
+    let scheduledDate = {
+      year: zonedNow.year,
+      month: zonedNow.month,
+      day: zonedNow.day
+    };
+
+    const hasPassedToday =
+      zonedNow.hour > targetHour ||
+      (zonedNow.hour === targetHour && zonedNow.minute >= targetMinute);
+
+    if (hasPassedToday) {
+      const dayCursor = new Date(Date.UTC(zonedNow.year, zonedNow.month - 1, zonedNow.day));
+      dayCursor.setUTCDate(dayCursor.getUTCDate() + 1);
+      scheduledDate = {
+        year: dayCursor.getUTCFullYear(),
+        month: dayCursor.getUTCMonth() + 1,
+        day: dayCursor.getUTCDate()
+      };
     }
 
-    const delay = scheduledTime - now;
+    const scheduledTime = zonedDateTimeToUtc({
+      year: scheduledDate.year,
+      month: scheduledDate.month,
+      day: scheduledDate.day,
+      hour: targetHour,
+      minute: targetMinute
+    }, timeZone);
+
+    const delay = Math.max(1000, scheduledTime.getTime() - now.getTime());
     
     logger.info({ 
-      nextBroadcast: scheduledTime.toISOString(),
+      timeZone,
+      targetTime: `${String(targetHour).padStart(2, '0')}:${String(targetMinute).padStart(2, '0')}`,
+      nextBroadcastUtc: scheduledTime.toISOString(),
       delayMinutes: Math.round(delay / 60000)
     }, 'Scheduled next daily broadcast');
 
-    setTimeout(async () => {
+    dailyBroadcastTimer = setTimeout(async () => {
       await sendDailyBroadcast();
       scheduleNextBroadcast(); // Schedule next one
     }, delay);
+
+    if (typeof dailyBroadcastTimer.unref === 'function') {
+      dailyBroadcastTimer.unref();
+    }
   };
 
   scheduleNextBroadcast();

@@ -2,10 +2,46 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { configAPI, leaderboardAPI } from '../../services/api'
 import { getCachedUserData, getPendingDailyCoins } from '../../utils/persistence'
 
+const LEADERBOARD_TAB_CACHE_KEY = 'leaderboardTabCacheV1'
+const LEADERBOARD_TAB_CACHE_TTL_MS = 30 * 1000
+
+const getCachedLeaderboardTab = (tab) => {
+  try {
+    const raw = localStorage.getItem(LEADERBOARD_TAB_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    const cached = parsed?.[tab]
+    if (!cached?.timestamp) return null
+
+    const isFresh = Date.now() - cached.timestamp < LEADERBOARD_TAB_CACHE_TTL_MS
+    if (!isFresh) return null
+
+    return cached
+  } catch (error) {
+    console.warn('Leaderboard tab cache read failed:', error)
+    return null
+  }
+}
+
+const setCachedLeaderboardTab = (tab, payload) => {
+  try {
+    const raw = localStorage.getItem(LEADERBOARD_TAB_CACHE_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    parsed[tab] = {
+      ...payload,
+      timestamp: Date.now()
+    }
+    localStorage.setItem(LEADERBOARD_TAB_CACHE_KEY, JSON.stringify(parsed))
+  } catch (error) {
+    console.warn('Leaderboard tab cache write failed:', error)
+  }
+}
+
 const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
   const [activeTab, setActiveTab] = useState('daily')
   const [leaderboardData, setLeaderboardData] = useState([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [currentUser, setCurrentUser] = useState(null)
   const [userRank, setUserRank] = useState(null)
   const [userGlobalPosition, setUserGlobalPosition] = useState(null)
@@ -15,19 +51,35 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
   const lastUserLevelRef = useRef(null)
 
   // Fetch leaderboard data
-  const fetchLeaderboardData = useCallback(async () => {
-    try {
-      setLoading(true)
+  const fetchLeaderboardData = useCallback(async ({ force = false } = {}) => {
+    const cached = !force ? getCachedLeaderboardTab(activeTab) : null
 
+    if (cached) {
+      setLeaderboardData(cached.entries || [])
+      setUserRank(cached.userRank || null)
+      setUserGlobalPosition(cached.userGlobalPosition || null)
+      if (cached.eligibility) setEligibility(cached.eligibility)
+      if (cached.leaderboardConfig) setLeaderboardConfig(cached.leaderboardConfig)
+      setLoading(false)
+      setRefreshing(true)
+    } else {
+      setLoading(true)
+    }
+
+    try {
       // Get current user
       const resolvedUser = user || getCachedUserData()
       setCurrentUser(resolvedUser)
+
+      let eligibilityData = null
+      let configData = null
 
       // Get eligibility data (only for weekly/monthly)
       if (activeTab !== 'daily') {
         try {
           const eligibilityResponse = await leaderboardAPI.getEligibility()
-          setEligibility(eligibilityResponse.data)
+          eligibilityData = eligibilityResponse.data
+          setEligibility(eligibilityData)
         } catch (error) {
           console.warn('Eligibility check failed:', error)
         }
@@ -35,7 +87,8 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
 
       try {
         const configResponse = await configAPI.getLeaderboards()
-        setLeaderboardConfig(configResponse.data)
+        configData = configResponse.data
+        setLeaderboardConfig(configData)
       } catch (error) {
         console.warn('Leaderboard config load failed:', error)
       }
@@ -46,10 +99,19 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
       setLeaderboardData(data.entries || [])
       setUserRank(data.userRank || null)
       setUserGlobalPosition(data.userGlobalPosition || null)
+
+      setCachedLeaderboardTab(activeTab, {
+        entries: data.entries || [],
+        userRank: data.userRank || null,
+        userGlobalPosition: data.userGlobalPosition || null,
+        eligibility: eligibilityData,
+        leaderboardConfig: configData
+      })
     } catch (error) {
       console.error('Error fetching leaderboard:', error)
     } finally {
       setLoading(false)
+      setRefreshing(false)
     }
   }, [activeTab, user])
 
@@ -186,8 +248,13 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
             <h1 className="text-3xl font-extrabold tracking-tight text-zinc-900 dark:text-white">Leaderboard</h1>
             <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">{getTabTitle()}</p>
           </div>
-          <div className="flex items-center justify-center w-12 h-12 rounded-full bg-primary/10 dark:bg-primary/5">
-            <span className="material-symbols-outlined text-primary text-[24px]">trending_up</span>
+          <div className="flex items-center gap-2">
+            {refreshing && !loading && (
+              <span className="material-symbols-outlined animate-spin text-primary text-[18px]">sync</span>
+            )}
+            <div className="flex items-center justify-center w-12 h-12 rounded-full bg-primary/10 dark:bg-primary/5">
+              <span className="material-symbols-outlined text-primary text-[24px]">trending_up</span>
+            </div>
           </div>
         </div>
 
@@ -230,9 +297,12 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
           <div className="mb-4">
             {eligibility[activeTab]?.eligible ? (
               userRank ? (
-                <div className="p-3 bg-green-50 dark:bg-green-900/20 rounded-xl border border-green-200 dark:border-green-700/30">
-                  <p className="text-sm font-semibold text-green-700 dark:text-green-400">
-                    ✓ Entered • Rank #{userRank.rank}
+                <div className="p-4 bg-green-50 dark:bg-green-900/20 rounded-xl border border-green-200 dark:border-green-700/30">
+                  <p className="text-sm font-bold text-green-700 dark:text-green-400">
+                    ✓ Entered
+                  </p>
+                  <p className="text-xs text-green-600 dark:text-green-500 mt-1">
+                    Current rank: #{userRank.rank}
                   </p>
                 </div>
               ) : (
@@ -241,20 +311,30 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                   disabled={entering}
                   className="w-full py-3 bg-primary text-zinc-900 font-bold rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-50"
                 >
-                  {entering ? 'Entering...' : `Enter (${eligibility[activeTab]?.ticketsRequired || 0} tickets)`}
+                  {entering ? 'Entering...' : `Enter • ${eligibility[activeTab]?.ticketsRequired || 0} 🎫`}
                 </button>
               )
             ) : currentUser && currentUser.currentLevel >= eligibility[activeTab]?.minLevel ? (
-              // User has reached required level but not yet eligible (maybe tickets)
-              <div className="p-3 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-200 dark:border-blue-700/30">
-                <p className="text-sm font-semibold text-blue-700 dark:text-blue-400">
-                  ✓ Unlocked • Level {eligibility[activeTab]?.minLevel || '?'} reached
+              // User reached level requirement but needs tickets
+              <div className="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-200 dark:border-blue-700/30">
+                <p className="text-sm font-bold text-blue-700 dark:text-blue-400">
+                  ✓ Unlocked
+                </p>
+                <p className="text-xs text-blue-600 dark:text-blue-500 mt-1">
+                  Level {eligibility[activeTab]?.minLevel || '?'} reached • {eligibility[activeTab]?.ticketsRequired || 0} 🎫 required
                 </p>
               </div>
             ) : (
-              <div className="p-3 bg-zinc-100 dark:bg-white/5 rounded-xl border border-zinc-200 dark:border-white/10">
-                <p className="text-sm font-semibold text-zinc-600 dark:text-zinc-400">
-                  🔒 Locked • Level {eligibility[activeTab]?.minLevel || '?'} required
+              // User has not reached level yet
+              <div className="p-4 bg-zinc-100 dark:bg-white/5 rounded-xl border border-zinc-200 dark:border-white/10">
+                <p className="text-sm font-bold text-zinc-700 dark:text-zinc-300">
+                  🔒 Locked
+                </p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
+                  Level {eligibility[activeTab]?.minLevel || '?'} required • {eligibility[activeTab]?.ticketsRequired || 0} 🎫 required
+                </p>
+                <p className="text-xs text-zinc-500 dark:text-zinc-500 mt-2">
+                  Progress: Level {currentUser?.currentLevel || 1} / {eligibility[activeTab]?.minLevel || '?'}
                 </p>
               </div>
             )}
@@ -289,10 +369,8 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                 {/* Rank */}
                 <div className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-full bg-zinc-100 dark:bg-white/10 font-bold text-sm">
                   {player.rank <= 3 ? (
-                    <span className={`text-lg ${player.rank === 1 ? '🥇' :
-                        player.rank === 2 ? '🥈' :
-                          '🥉'
-                      }`}>
+                    <span className="text-lg">
+                      {player.rank === 1 ? '🥇' : player.rank === 2 ? '🥈' : '🥉'}
                     </span>
                   ) : (
                     <span className="text-zinc-600 dark:text-zinc-400">{player.rank}</span>

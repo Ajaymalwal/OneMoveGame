@@ -2,20 +2,52 @@ import React, { useState, useEffect } from 'react'
 import { userAPI } from '../../services/api'
 import { showRewardedAd } from '../../services/ads'
 
+const TASKS_SCREEN_CACHE_KEY = 'tasksScreenCacheV1'
+const TASKS_SCREEN_CACHE_TTL_MS = 60 * 1000
+
+const getCachedTasksScreen = () => {
+  try {
+    const raw = localStorage.getItem(TASKS_SCREEN_CACHE_KEY)
+    if (!raw) return null
+    const cached = JSON.parse(raw)
+    if (!cached?.savedAt) return null
+    if (Date.now() - cached.savedAt > TASKS_SCREEN_CACHE_TTL_MS) return null
+    return cached
+  } catch (error) {
+    console.warn('Tasks cache read failed:', error)
+    return null
+  }
+}
+
+const setCachedTasksScreen = ({ tasks, completedCount, adTaskInfo }) => {
+  try {
+    localStorage.setItem(TASKS_SCREEN_CACHE_KEY, JSON.stringify({
+      tasks,
+      completedCount,
+      adTaskInfo,
+      savedAt: Date.now()
+    }))
+  } catch (error) {
+    console.warn('Tasks cache write failed:', error)
+  }
+}
+
 const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
-  const [tasks, setTasks] = useState([])
-  const [loading, setLoading] = useState(true)
+  const cached = getCachedTasksScreen()
+  const [tasks, setTasks] = useState(cached?.tasks || [])
+  const [loading, setLoading] = useState(!cached)
+  const [refreshing, setRefreshing] = useState(false)
   const [claimingTaskId, setClaimingTaskId] = useState(null)
   const [error, setError] = useState(null)
-  const [completedCount, setCompletedCount] = useState(0)
-  const [adTaskInfo, setAdTaskInfo] = useState({ remaining: null, dailyLimit: null })
+  const [completedCount, setCompletedCount] = useState(cached?.completedCount || 0)
+  const [adTaskInfo, setAdTaskInfo] = useState(cached?.adTaskInfo || { remaining: null, dailyLimit: null })
   const [adTaskLoading, setAdTaskLoading] = useState(false)
 
   const adTaskReward = config?.rewards?.adTaskRewardCoins ?? 10
   const adTaskDailyLimit = config?.limits?.adTaskDailyLimit ?? 5
 
   useEffect(() => {
-    fetchTasks()
+    fetchTasks({ background: true })
     fetchAdStatus()
   }, [])
 
@@ -27,8 +59,12 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
     return () => clearTimeout(timer)
   }, [error])
 
-  const fetchTasks = async () => {
-    setLoading(true)
+  const fetchTasks = async ({ background = false } = {}) => {
+    if (background && tasks.length > 0) {
+      setRefreshing(true)
+    } else {
+      setLoading(true)
+    }
     setError(null)
     try {
       const response = await userAPI.getTasks()
@@ -37,11 +73,18 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
       // Count completed tasks
       const completed = response.data.filter(t => t.isCompleted).length
       setCompletedCount(completed)
+
+      setCachedTasksScreen({
+        tasks: response.data,
+        completedCount: completed,
+        adTaskInfo
+      })
     } catch (err) {
       console.error('Error fetching tasks:', err)
       setError('Failed to load tasks')
     } finally {
       setLoading(false)
+      setRefreshing(false)
     }
   }
 
@@ -49,9 +92,15 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
     try {
       const response = await userAPI.getAdTaskStatus()
       if (response?.data) {
-        setAdTaskInfo({
+        const nextAdTaskInfo = {
           remaining: response.data.remaining,
           dailyLimit: response.data.dailyLimit
+        }
+        setAdTaskInfo(nextAdTaskInfo)
+        setCachedTasksScreen({
+          tasks,
+          completedCount,
+          adTaskInfo: nextAdTaskInfo
         })
       }
     } catch (err) {
@@ -94,9 +143,15 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
       const response = await userAPI.claimAdTaskReward()
       if (response.data?.success) {
         onCoinsChange(response.data.coins)
-        setAdTaskInfo({
+        const nextAdTaskInfo = {
           remaining: response.data.remaining,
           dailyLimit: response.data.dailyLimit
+        }
+        setAdTaskInfo(nextAdTaskInfo)
+        setCachedTasksScreen({
+          tasks,
+          completedCount,
+          adTaskInfo: nextAdTaskInfo
         })
         alert(`🎉 You earned ${response.data.rewardEarned} coins!`)
       }
@@ -147,7 +202,20 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
                   : t
               )
             )
-            setCompletedCount(prev => prev + 1)
+            setCompletedCount(prev => {
+              const nextCompletedCount = prev + 1
+              const nextTasks = tasks.map(t =>
+                t._id === task._id
+                  ? { ...t, isCompleted: true }
+                  : t
+              )
+              setCachedTasksScreen({
+                tasks: nextTasks,
+                completedCount: nextCompletedCount,
+                adTaskInfo
+              })
+              return nextCompletedCount
+            })
 
             // Show success message
             alert(`🎉 Task completed!\nYou earned ${response.data.rewardEarned} coins!`)
@@ -230,6 +298,10 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
             <span className="text-sm font-bold text-amber-600 dark:text-amber-400">{coins}</span>
           </div>
         </div>
+
+        {refreshing && !loading && (
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">Updating tasks...</p>
+        )}
 
         {/* Progress */}
         <div className="bg-white dark:bg-surface-dark rounded-lg p-3 border border-zinc-200 dark:border-white/10">

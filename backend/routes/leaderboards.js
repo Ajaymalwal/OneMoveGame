@@ -43,12 +43,12 @@ const DAILY_TOP3_COINS = getNumber(process.env.DAILY_REWARD_TOP3_COINS, 75);
 const DAILY_TOP1_COINS = getNumber(process.env.DAILY_REWARD_TOP1_COINS, 120);
 const WEEKLY_RANK1_TON = getNumber(
   process.env.WEEKLY_RANK1_TON,
-  getNumber(process.env.WEEKLY_RANK1_STARS, 100)
+  getNumber(process.env.WEEKLY_RANK1_STARS, 1)
 );
 const WEEKLY_RANK2_5_COINS = getNumber(process.env.WEEKLY_RANK2_5_COINS, 200);
 const MONTHLY_RANK1_TON = getNumber(
   process.env.MONTHLY_RANK1_TON,
-  getNumber(process.env.MONTHLY_RANK1_STARS, 500)
+  getNumber(process.env.MONTHLY_RANK1_STARS, 5)
 );
 const MONTHLY_RANK2_3_COINS = getNumber(process.env.MONTHLY_RANK2_3_COINS, 400);
 

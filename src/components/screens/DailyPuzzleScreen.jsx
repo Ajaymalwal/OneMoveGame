@@ -20,6 +20,35 @@ import {
 import { showInterstitialAd } from '../../services/ads';
 import { dailyPuzzleAPI } from '../../services/api';
 
+const DAILY_PUZZLE_SCREEN_CACHE_KEY = 'dailyPuzzleScreenCacheV1';
+
+const getTodayKey = () => new Date().toISOString().slice(0, 10);
+
+const getCachedDailyPuzzleScreen = () => {
+  try {
+    const raw = localStorage.getItem(DAILY_PUZZLE_SCREEN_CACHE_KEY);
+    if (!raw) return null;
+    const cached = JSON.parse(raw);
+    if (cached?.date !== getTodayKey()) return null;
+    return cached;
+  } catch (error) {
+    console.warn('Daily puzzle cache read failed:', error);
+    return null;
+  }
+};
+
+const setCachedDailyPuzzleScreen = (payload) => {
+  try {
+    localStorage.setItem(DAILY_PUZZLE_SCREEN_CACHE_KEY, JSON.stringify({
+      ...payload,
+      date: getTodayKey(),
+      savedAt: Date.now()
+    }));
+  } catch (error) {
+    console.warn('Daily puzzle cache write failed:', error);
+  }
+};
+
 /**
  * Daily Puzzle Screen Component
  * 
@@ -48,6 +77,7 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   const [retryCount, setRetryCount] = useState(0);
   const [isRetrying, setIsRetrying] = useState(false);
   const [serverRetryLimit, setServerRetryLimit] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
   const movesLeft = moveExecuted ? 0 : 1;
   const isDev = process.env.NODE_ENV === 'development';
   const reward = config?.rewards?.puzzleWinCoins ?? 50;
@@ -59,6 +89,19 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   // Initialize puzzle and check status
   useEffect(() => {
     let isActive = true;
+
+    const cached = getCachedDailyPuzzleScreen();
+    if (cached?.puzzle?.grid) {
+      setPuzzle(cached.puzzle);
+      setPuzzleId(cached.puzzleId || null);
+      setPuzzleSource(cached.puzzleSource || 'server');
+      setGrid(cached.puzzle.grid);
+      setHasPlayed(Boolean(cached.hasPlayed));
+      setRetryCount(cached.retryCount || 0);
+      setServerRetryLimit(cached.serverRetryLimit ?? null);
+      setStartTime(Date.now());
+      setRefreshing(true);
+    }
 
     const loadPuzzle = async () => {
       try {
@@ -84,6 +127,20 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
         if (payload.maxRetries !== undefined) {
           setServerRetryLimit(payload.maxRetries);
         }
+
+        setCachedDailyPuzzleScreen({
+          puzzle: {
+            date: serverPuzzle.date,
+            grid: serverPuzzle.grid,
+            target: serverPuzzle.target,
+            solution: null
+          },
+          puzzleId: serverPuzzle.id,
+          puzzleSource: 'server',
+          hasPlayed: Boolean(payload.hasPlayed),
+          retryCount: Math.max(0, attempts - 1),
+          serverRetryLimit: payload.maxRetries ?? null
+        });
       } catch (error) {
         console.warn('Daily puzzle API unavailable, using local fallback:', error);
         const status = getDailyPuzzleStatus();
@@ -99,6 +156,19 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
           setGrid(dailyPuzzle.grid);
           setStartTime(Date.now());
           setPuzzleSource('local');
+
+          setCachedDailyPuzzleScreen({
+            puzzle: dailyPuzzle,
+            puzzleId: null,
+            puzzleSource: 'local',
+            hasPlayed: false,
+            retryCount: 0,
+            serverRetryLimit: null
+          });
+        }
+      } finally {
+        if (isActive) {
+          setRefreshing(false);
         }
       }
     };
@@ -488,6 +558,10 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
             <span className="text-sm font-bold text-amber-600 dark:text-amber-400">{coins}</span>
           </div>
         </div>
+
+        {refreshing && (
+          <p className="text-center text-xs text-gray-500 dark:text-gray-400 -mt-1 mb-2">Updating daily puzzle...</p>
+        )}
 
         {/* Target */}
         <div className="px-6 pb-4">

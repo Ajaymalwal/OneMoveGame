@@ -10,25 +10,32 @@ import {
 } from '../../services/tonConnect'
 
 const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => {
+  const cachedUser = user || getCachedUserData()
+  const localStats = getLocalGameStats()
+  const localTotalGames = localStats?.totalGames || 0
+  const localWins = localStats?.wins || 0
+  const localWinRate = localTotalGames > 0 ? Math.round((localWins / localTotalGames) * 100) : 0
+
   const [displayName, setDisplayName] = useState(
-    user?.telegramUsername || user?.telegramFirstName || user?.username || 'Player'
+    cachedUser?.telegramUsername || cachedUser?.telegramFirstName || cachedUser?.username || 'Player'
   )
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!cachedUser)
+  const [refreshing, setRefreshing] = useState(false)
   const [referralInfo, setReferralInfo] = useState(null)
   const [referralCodeInput, setReferralCodeInput] = useState('')
   const [applyingReferral, setApplyingReferral] = useState(false)
   const [tonWalletAddress, setTonWalletAddress] = useState(null)
   const [tonConnecting, setTonConnecting] = useState(false)
   const [stats, setStats] = useState({
-    level: 1,
-    totalGames: 0,
-    wins: 0,
-    winRate: 0,
-    bestStreak: 0,
-    totalCoins: coins,
-    tickets: 0,
-    tonBalance: 0,
-    tonPending: 0,
+    level: cachedUser?.currentLevel || 1,
+    totalGames: localTotalGames,
+    wins: localWins,
+    winRate: localWinRate,
+    bestStreak: cachedUser?.dailyPuzzleStats?.bestStreak || 0,
+    totalCoins: cachedUser?.coins ?? coins,
+    tickets: cachedUser?.tickets || 0,
+    tonBalance: cachedUser?.tonBalance || 0,
+    tonPending: cachedUser?.tonPending || 0,
     achievements: 0,
   })
   const [achievements, setAchievements] = useState([])
@@ -38,8 +45,14 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
 
   useEffect(() => {
     const fetchProfileData = async () => {
+      const cachedSnapshot = user || getCachedUserData()
       try {
-        setLoading(true)
+        if (!cachedSnapshot) {
+          setLoading(true)
+        } else {
+          setRefreshing(true)
+        }
+
         const [statsResponse, profileResponse, referralResponse, achievementsResponse] = await Promise.all([
           userAPI.getStats(),
           userAPI.getProfile(),
@@ -84,7 +97,7 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
         }
       } catch (error) {
         console.error('Error fetching profile data:', error)
-        const cachedUser = user || getCachedUserData()
+        const cachedUser = cachedSnapshot
         const localStats = getLocalGameStats()
         const totalGames = localStats?.totalGames || 0
         const wins = localStats?.wins || 0
@@ -103,6 +116,7 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
         }))
       } finally {
         setLoading(false)
+        setRefreshing(false)
       }
     }
 
@@ -225,6 +239,9 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
 
       {/* Profile Content */}
       <div className="flex-1 overflow-y-auto px-6 pb-4 pt-20">
+        {refreshing && (
+          <div className="mb-3 text-center text-xs text-zinc-500 dark:text-zinc-400">Updating profile...</div>
+        )}
         {/* Profile Card */}
         <div className="flex flex-col items-center -mt-12 mb-6">
           {/* Avatar */}
@@ -417,18 +434,18 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
             </div>
             <div className="mt-4">
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-2">Apply a friend's code</p>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={referralCodeInput}
                   onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
-                  className="flex-1 px-3 py-2 rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-white/5 text-zinc-900 dark:text-white font-semibold"
+                  className="flex-1 px-3 py-2 rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-white/5 text-zinc-900 dark:text-white font-semibold text-sm"
                   placeholder="Enter code"
                 />
                 <button
                   onClick={handleApplyReferral}
                   disabled={applyingReferral || referralInfo?.referredBy}
-                  className="px-4 py-2 rounded-xl bg-primary text-zinc-900 font-bold disabled:opacity-50"
+                  className="px-3 py-2 rounded-xl bg-primary text-zinc-900 font-bold disabled:opacity-50 text-sm whitespace-nowrap"
                 >
                   {referralInfo?.referredBy ? 'Applied' : (applyingReferral ? 'Applying...' : 'Apply')}
                 </button>
