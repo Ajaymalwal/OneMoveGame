@@ -78,6 +78,7 @@ export const userAPI = {
   
   // Retry skip
   skipRetryWithCoins: () => api.post('/user/retry/skip'),
+  buyTicketsWithCoins: (quantity = 1) => api.post('/user/tickets/buy', { quantity }),
   
   // Tasks
   getTasks: () => api.get('/user/tasks'),

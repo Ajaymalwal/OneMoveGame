@@ -1,6 +1,6 @@
 import React from 'react'
 
-const HomeScreen = ({ onPlayClick, onDailyPuzzleClick, coins }) => {
+const HomeScreen = ({ onPlayClick, onDailyPuzzleClick, onTicketShopClick, ticketShopCost = 100 }) => {
   return (
     <div className="relative flex h-full min-h-screen w-full flex-col max-w-md mx-auto overflow-hidden bg-background-light dark:bg-background-dark">
     <div className="relative flex h-[100vh] w-full flex-col max-w-md mx-auto overflow-hidden bg-background-light dark:bg-background-dark pb-20">
@@ -34,6 +34,14 @@ const HomeScreen = ({ onPlayClick, onDailyPuzzleClick, coins }) => {
           >
             <span className="material-symbols-outlined text-[24px]">calendar_today</span>
             <span>Daily Puzzle</span>
+          </button>
+
+          <button
+            onClick={onTicketShopClick}
+            className="w-full h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-base font-bold tracking-wide transition-colors duration-200 flex items-center justify-center gap-2 border border-blue-200 dark:border-blue-700/40"
+          >
+            <span className="material-symbols-outlined text-[24px]">confirmation_number</span>
+            <span>Ticket Shop • {ticketShopCost} Coins</span>
           </button>
         </div>
       </div>

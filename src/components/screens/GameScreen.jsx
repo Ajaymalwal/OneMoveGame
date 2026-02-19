@@ -24,8 +24,10 @@ const GameScreen = ({
   onRetry,
   onTimeout,
   onTimeoutRetryWithCoins,
+  onTicketShopClick,
   coins = 0,
   retryCoinCost = 0,
+  ticketShopCost = 100,
   config
 }) => {
   const [showDirections, setShowDirections] = useState(false)
@@ -424,6 +426,14 @@ const GameScreen = ({
             <span className="material-symbols-outlined text-amber-500 text-[18px] sm:text-[20px]">monetization_on</span>
             <span className="text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-400 leading-none">{gameState.coins}</span>
           </div>
+          <button
+            onClick={onTicketShopClick}
+            className="flex items-center gap-1.5 px-2 sm:px-3 py-1 bg-blue-100 dark:bg-blue-900/30 rounded-full border border-blue-200 dark:border-blue-700/50 shadow-sm hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors"
+            title="Buy ticket"
+          >
+            <span className="material-symbols-outlined text-blue-600 dark:text-blue-300 text-[18px] sm:text-[20px]">confirmation_number</span>
+            <span className="text-xs sm:text-sm font-bold text-blue-700 dark:text-blue-200 leading-none">{ticketShopCost}</span>
+          </button>
           <button 
             onClick={() => {
               trackEvent('help_open', { level: gameState.currentLevel })

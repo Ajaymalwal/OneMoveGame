@@ -127,6 +127,11 @@ const userSchema = new mongoose.Schema({
     lastClaimedAt: Date
   },
 
+  ticketShopStats: {
+    dailyPurchased: { type: Number, default: 0 },
+    lastPurchaseDate: { type: String, default: null }
+  },
+
   // Referral System
   referralCode: {
     type: String,

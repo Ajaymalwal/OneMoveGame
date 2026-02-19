@@ -18,6 +18,10 @@ const getNumber = (value, fallback) => {
 
 const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
+const TICKET_SHOP_COIN_COST = Math.max(1, getNumber(process.env.TICKET_SHOP_COIN_COST, 100));
+const TICKET_SHOP_DAILY_LIMIT = Math.max(1, getNumber(process.env.TICKET_SHOP_DAILY_LIMIT, 3));
+const TICKET_SHOP_MAX_PER_REQUEST = Math.max(1, getNumber(process.env.TICKET_SHOP_MAX_PER_REQUEST, 5));
+
 const getTodayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
 const getMonthKey = (date = new Date()) => {
@@ -235,6 +239,85 @@ router.post('/retry/skip', protect, async (req, res) => {
     res.json({ coins: user.coins, cost });
   } catch (error) {
     console.error('Retry skip error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   POST /api/user/tickets/buy
+ * @desc    Spend coins to buy tickets
+ * @access  Private
+ */
+router.post('/tickets/buy', protect, async (req, res) => {
+  try {
+    const requestedQuantity = getNumber(req.body?.quantity, 1);
+    const quantity = Math.min(TICKET_SHOP_MAX_PER_REQUEST, Math.max(1, requestedQuantity));
+    const user = await User.findById(req.user._id);
+
+    const todayKey = getUtcDateKey();
+    const shopStats = user.ticketShopStats || {};
+    const lastPurchaseDate = shopStats.lastPurchaseDate || null;
+    const purchasedToday = lastPurchaseDate === todayKey
+      ? getNumber(shopStats.dailyPurchased, 0)
+      : 0;
+
+    const remainingToday = Math.max(0, TICKET_SHOP_DAILY_LIMIT - purchasedToday);
+    if (remainingToday <= 0) {
+      return res.status(400).json({
+        message: 'Daily ticket shop limit reached',
+        coins: user.coins,
+        tickets: user.tickets,
+        purchasedToday,
+        dailyLimit: TICKET_SHOP_DAILY_LIMIT,
+        costPerTicket: TICKET_SHOP_COIN_COST
+      });
+    }
+
+    if (quantity > remainingToday) {
+      return res.status(400).json({
+        message: `You can buy only ${remainingToday} more ticket(s) today`,
+        coins: user.coins,
+        tickets: user.tickets,
+        purchasedToday,
+        dailyLimit: TICKET_SHOP_DAILY_LIMIT,
+        costPerTicket: TICKET_SHOP_COIN_COST,
+        remainingToday
+      });
+    }
+
+    const totalCost = quantity * TICKET_SHOP_COIN_COST;
+    if (user.coins < totalCost) {
+      return res.status(400).json({
+        message: 'Insufficient coins',
+        coins: user.coins,
+        tickets: user.tickets,
+        requiredCoins: totalCost,
+        costPerTicket: TICKET_SHOP_COIN_COST
+      });
+    }
+
+    user.coins = Math.max(0, user.coins - totalCost);
+    user.tickets = (user.tickets || 0) + quantity;
+    user.ticketShopStats = {
+      dailyPurchased: purchasedToday + quantity,
+      lastPurchaseDate: todayKey
+    };
+    await user.save();
+    await updateCoinLeaderboards(user, -totalCost);
+
+    res.json({
+      success: true,
+      purchased: quantity,
+      totalCost,
+      costPerTicket: TICKET_SHOP_COIN_COST,
+      coins: user.coins,
+      tickets: user.tickets,
+      purchasedToday: user.ticketShopStats.dailyPurchased,
+      dailyLimit: TICKET_SHOP_DAILY_LIMIT,
+      remainingToday: Math.max(0, TICKET_SHOP_DAILY_LIMIT - user.ticketShopStats.dailyPurchased)
+    });
+  } catch (error) {
+    console.error('Buy tickets error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });

@@ -53,6 +53,12 @@ const App = () => {
   }
   const [profileRefreshTick, setProfileRefreshTick] = useState(0)
   const [leaderboardRefreshTick, setLeaderboardRefreshTick] = useState(0)
+  const ticketShopCost = Number(import.meta.env.VITE_TICKET_SHOP_COIN_COST || 100)
+  const [ticketShopState, setTicketShopState] = useState({
+    open: false,
+    source: 'home',
+    loading: false
+  })
 
   const baseRetryWaitSeconds = 30
   const retryWaitStepSeconds = 15
@@ -898,6 +904,64 @@ const App = () => {
     }
   }
 
+  const openTicketShopSelector = (source = 'home') => {
+    setTicketShopState({ open: true, source, loading: false })
+    trackEvent('ticket_shop_open', { source })
+  }
+
+  const closeTicketShopSelector = () => {
+    setTicketShopState(prev => ({ ...prev, open: false, loading: false }))
+  }
+
+  const handleBuyTicketFromShop = async (quantity = 1) => {
+    const safeQuantity = [1, 2, 3].includes(quantity) ? quantity : 1
+    if (ticketShopState.loading) return false
+
+    setTicketShopState(prev => ({ ...prev, loading: true }))
+
+    try {
+      const response = await userAPI.buyTicketsWithCoins(safeQuantity)
+      const data = response?.data || {}
+      const nextCoins = data.coins ?? gameState.coins
+      const nextTickets = data.tickets ?? gameState.tickets
+
+      setGameState(prev => ({
+        ...prev,
+        coins: nextCoins,
+        tickets: nextTickets
+      }))
+
+      setUser(prev => (prev ? {
+        ...prev,
+        coins: nextCoins,
+        tickets: nextTickets
+      } : prev))
+
+      updateCachedUserStats({
+        coins: nextCoins,
+        tickets: nextTickets
+      })
+
+      setProfileRefreshTick(prev => prev + 1)
+
+      trackEvent('ticket_shop_purchase', {
+        source: ticketShopState.source,
+        purchased: data.purchased || safeQuantity,
+        totalCost: data.totalCost || (safeQuantity * ticketShopCost)
+      })
+
+      alert(`Purchased ${data.purchased || safeQuantity} ticket(s)! Total tickets: ${nextTickets}`)
+      setTicketShopState(prev => ({ ...prev, open: false, loading: false }))
+      return true
+    } catch (error) {
+      const message = error?.response?.data?.message || 'Failed to buy ticket. Please try again.'
+      trackEvent('ticket_shop_purchase_failed', { source: ticketShopState.source, reason: message })
+      alert(message)
+      setTicketShopState(prev => ({ ...prev, loading: false }))
+      return false
+    }
+  }
+
   const handleGoHome = () => {
     setCurrentScreen('home')
     setCurrentTab('home')
@@ -998,8 +1062,10 @@ const App = () => {
             onRetry={handleRetry}
             onTimeout={handleTimeout}
             onTimeoutRetryWithCoins={handleSkipWaitWithCoins}
+            onTicketShopClick={() => openTicketShopSelector('game')}
             coins={gameState.coins}
             retryCoinCost={gameConfig.costs.retrySkipCoinCost}
+            ticketShopCost={ticketShopCost}
             config={gameConfig}
           />
         )}
@@ -1038,7 +1104,8 @@ const App = () => {
           <HomeScreen 
             onPlayClick={showLevelSelect} 
             onDailyPuzzleClick={showDailyPuzzle}
-            coins={gameState.coins}
+            onTicketShopClick={() => openTicketShopSelector('home')}
+            ticketShopCost={ticketShopCost}
             user={user}
           />
         )}
@@ -1071,6 +1138,50 @@ const App = () => {
             saveUserData(updatedUser)
           }}
         />
+      )}
+
+      {ticketShopState.open && (
+        <div className="fixed inset-0 z-50 bg-black/45 dark:bg-black/65 backdrop-blur-sm flex items-end justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-surface-dark border border-zinc-200 dark:border-white/10 p-5 shadow-2xl">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-lg font-extrabold text-zinc-900 dark:text-white">Ticket Shop</h3>
+              <button
+                onClick={closeTicketShopSelector}
+                disabled={ticketShopState.loading}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+
+            <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-4">
+              Choose quantity • {ticketShopCost} coins per ticket
+            </p>
+
+            <div className="grid grid-cols-3 gap-3">
+              {[1, 2, 3].map((qty) => {
+                const totalCost = qty * ticketShopCost
+                const insufficient = gameState.coins < totalCost
+
+                return (
+                  <button
+                    key={qty}
+                    disabled={ticketShopState.loading || insufficient}
+                    onClick={() => handleBuyTicketFromShop(qty)}
+                    className="rounded-2xl border border-blue-200 dark:border-blue-700/50 bg-blue-50 dark:bg-blue-900/20 px-3 py-3 text-left disabled:opacity-50"
+                  >
+                    <div className="text-sm font-bold text-blue-800 dark:text-blue-200">Buy {qty}</div>
+                    <div className="text-xs text-blue-700/90 dark:text-blue-300/90 mt-1">{totalCost} coins</div>
+                  </button>
+                )
+              })}
+            </div>
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-3">
+              Daily purchase limits are enforced automatically.
+            </p>
+          </div>
+        </div>
       )}
     </div>
   )

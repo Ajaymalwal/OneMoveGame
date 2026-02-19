@@ -28,7 +28,7 @@ const HelpScreen = ({ onBack }) => {
     },
     {
       question: 'How do I earn tickets?'
-      , answer: 'You receive tickets from leaderboard eligibility and periodic rewards. Keep playing to stay eligible.'
+      , answer: 'You can earn tickets from leaderboard rewards and also buy tickets using coins from the Ticket Shop button on Home/Game.'
     },
     {
       question: 'How can I earn more TON?'
