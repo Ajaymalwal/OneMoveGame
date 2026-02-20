@@ -41,15 +41,9 @@ const TON_PAYOUT_MAX_ATTEMPTS = getNumber(process.env.TON_PAYOUT_MAX_ATTEMPTS, 5
 const DAILY_TOP10_COINS = getNumber(process.env.DAILY_REWARD_TOP10_COINS, 40);
 const DAILY_TOP3_COINS = getNumber(process.env.DAILY_REWARD_TOP3_COINS, 75);
 const DAILY_TOP1_COINS = getNumber(process.env.DAILY_REWARD_TOP1_COINS, 120);
-const WEEKLY_RANK1_TON = getNumber(
-  process.env.WEEKLY_RANK1_TON,
-  getNumber(process.env.WEEKLY_RANK1_STARS, 1)
-);
+const WEEKLY_RANK1_TON = getNumber(process.env.WEEKLY_RANK1_TON, 1);
 const WEEKLY_RANK2_5_COINS = getNumber(process.env.WEEKLY_RANK2_5_COINS, 200);
-const MONTHLY_RANK1_TON = getNumber(
-  process.env.MONTHLY_RANK1_TON,
-  getNumber(process.env.MONTHLY_RANK1_STARS, 5)
-);
+const MONTHLY_RANK1_TON = getNumber(process.env.MONTHLY_RANK1_TON, 5);
 const MONTHLY_RANK2_3_COINS = getNumber(process.env.MONTHLY_RANK2_3_COINS, 400);
 
 const SUSPICIOUS_SOLVE_THRESHOLD = getNumber(process.env.SUSPICIOUS_SOLVE_THRESHOLD, 40);
