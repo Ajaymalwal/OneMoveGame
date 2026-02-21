@@ -402,7 +402,7 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                       <span>•</span>
                       <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
                         <span className="material-symbols-outlined text-[12px]">monetization_on</span>
-                        {player.coins ?? 0}
+                        {player.userCoins ?? 0}
                       </span>
                     </div>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
@@ -463,7 +463,7 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                     <span>•</span>
                     <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
                       <span className="material-symbols-outlined text-[12px]">monetization_on</span>
-                      {userRank?.coins ?? userGlobalPosition?.coins ?? 0}
+                      {userRank?.userCoins ?? userGlobalPosition?.userCoins ?? currentUser?.coins ?? 0}
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
