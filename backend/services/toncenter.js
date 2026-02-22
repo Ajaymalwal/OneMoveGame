@@ -1,4 +1,4 @@
-import { Address, TonClient, WalletContractV4, internal, toNano, SendMode } from '@ton/ton';
+import { Address, TonClient, WalletContractV4, WalletContractV5R1, internal, toNano, SendMode } from '@ton/ton';
 import { mnemonicToPrivateKey } from '@ton/crypto';
 
 const DEFAULT_MAINNET_ENDPOINT = 'https://toncenter.com/api/v2/jsonRPC';
@@ -17,8 +17,13 @@ const getToncenterConfig = () => {
   const apiKey = process.env.TONCENTER_API_KEY || '';
   const mnemonic = process.env.TON_TREASURY_MNEMONIC || '';
   const treasuryWallet = process.env.TON_TREASURY_WALLET || '';
+  const walletVersionRaw = (process.env.TON_TREASURY_WALLET_VERSION || 'v4').toLowerCase();
   const workchain = Number.parseInt(process.env.TON_TREASURY_WORKCHAIN || '0', 10);
   const transferTimeoutMs = Number.parseInt(process.env.TON_TRANSFER_TIMEOUT_MS || '45000', 10);
+
+  const walletVersion = ['v5', 'v5r1', 'w5'].includes(walletVersionRaw)
+    ? 'v5r1'
+    : 'v4';
 
   return {
     network,
@@ -26,6 +31,7 @@ const getToncenterConfig = () => {
     apiKey,
     mnemonic,
     treasuryWallet,
+    walletVersion,
     workchain: Number.isFinite(workchain) ? workchain : 0,
     transferTimeoutMs: Number.isFinite(transferTimeoutMs) ? transferTimeoutMs : 45000
   };
@@ -73,9 +79,9 @@ const getTonClient = () => {
 };
 
 const getWalletContext = async () => {
-  const { mnemonic, workchain } = getToncenterConfig();
+  const { mnemonic, workchain, walletVersion } = getToncenterConfig();
   const normalizedMnemonic = mnemonic.trim().toLowerCase();
-  const cacheKey = `${normalizedMnemonic}|${workchain}`;
+  const cacheKey = `${normalizedMnemonic}|${workchain}|${walletVersion}`;
 
   if (cachedWalletContext && cachedWalletContextKey === cacheKey) {
     return cachedWalletContext;
@@ -87,15 +93,21 @@ const getWalletContext = async () => {
   }
 
   const keyPair = await mnemonicToPrivateKey(words);
-  const wallet = WalletContractV4.create({
-    workchain,
-    publicKey: keyPair.publicKey
-  });
+  const wallet = walletVersion === 'v5r1'
+    ? WalletContractV5R1.create({
+      workchain,
+      publicKey: keyPair.publicKey
+    })
+    : WalletContractV4.create({
+      workchain,
+      publicKey: keyPair.publicKey
+    });
 
   cachedWalletContext = {
     wallet,
     keyPair,
-    address: wallet.address
+    address: wallet.address,
+    walletVersion
   };
   cachedWalletContextKey = cacheKey;
   return cachedWalletContext;
@@ -143,23 +155,39 @@ export const sendTonTransfer = async ({ toAddress, amountTon }) => {
   }
 
   const client = getTonClient();
-  const { wallet, keyPair, address } = await getWalletContext();
+  const { wallet, keyPair, address, walletVersion } = await getWalletContext();
   const walletContract = client.open(wallet);
   const seqno = await walletContract.getSeqno();
 
   try {
-    await walletContract.sendTransfer({
-      seqno,
-      secretKey: keyPair.secretKey,
-      sendMode: SendMode.PAY_GAS_SEPARATELY + SendMode.IGNORE_ERRORS,
-      messages: [
-        internal({
-          to: destination,
-          value: amountNano,
-          bounce: false
-        })
-      ]
-    });
+    if (walletVersion === 'v5r1') {
+      await walletContract.sendTransfer({
+        seqno,
+        secretKey: keyPair.secretKey,
+        authType: 'external',
+        sendMode: SendMode.PAY_GAS_SEPARATELY + SendMode.IGNORE_ERRORS,
+        messages: [
+          internal({
+            to: destination,
+            value: amountNano,
+            bounce: false
+          })
+        ]
+      });
+    } else {
+      await walletContract.sendTransfer({
+        seqno,
+        secretKey: keyPair.secretKey,
+        sendMode: SendMode.PAY_GAS_SEPARATELY + SendMode.IGNORE_ERRORS,
+        messages: [
+          internal({
+            to: destination,
+            value: amountNano,
+            bounce: false
+          })
+        ]
+      });
+    }
   } catch (error) {
     if (isWalletNotInitializedError(error)) {
       const err = new Error('wallet_not_initialized');
@@ -181,6 +209,7 @@ export const sendTonTransfer = async ({ toAddress, amountTon }) => {
     ok: true,
     mode: 'auto',
     network: config.network,
+    walletVersion,
     fromAddress: address.toString({ bounceable: false, testOnly: config.network === 'testnet' }),
     toAddress: destination.toString({ bounceable: false, testOnly: config.network === 'testnet' }),
     amountTon,
@@ -240,6 +269,7 @@ export const getTreasuryPrecheck = async () => {
   const result = {
     mode,
     network: config.network,
+    walletVersion: config.walletVersion,
     endpoint: config.endpoint,
     configured: !configError,
     configError,
