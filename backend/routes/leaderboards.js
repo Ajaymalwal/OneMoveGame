@@ -9,6 +9,7 @@ import TonPayout from '../models/TonPayout.js';
 import { protect } from '../middleware/auth.js';
 import { trackServerEvent } from '../utils/analytics.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
+import { sanitizeError } from '../utils/safeError.js';
 import {
   isToncenterConfigured,
   sendTonTransfer,
@@ -57,6 +58,13 @@ const getTelegramId = (user) => (user.telegramId ? String(user.telegramId) : nul
 const clampNumber = (value, fallback = 0) => {
   const num = Number(value);
   return Number.isFinite(num) ? num : fallback;
+};
+
+const logRouteError = (message, error, context = {}) => {
+  console.error(message, {
+    ...context,
+    err: sanitizeError(error)
+  });
 };
 
 const queueTonPayout = async ({ telegramId, walletAddress, amount, source, periodKey, session }) => {
@@ -196,14 +204,11 @@ const processTonPayout = async (payout) => {
     payout.providerResponse = { error: error.message };
     await payout.save();
 
-    console.error('TON payout processing failed:', {
+    logRouteError('TON payout processing failed', error, {
       payoutId: payout._id.toString(),
       telegramId: payout.telegramId,
       walletAddress: payout.walletAddress,
-      amountTon: payout.netAmount,
-      errorMessage: error.message,
-      errorStack: error.stack,
-      errorName: error.name
+      amountTon: payout.netAmount
     });
 
     await trackServerEvent('ton_payout_failed', {
@@ -634,7 +639,7 @@ router.get('/eligibility', protect, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Eligibility check error:', error);
+    logRouteError('Eligibility check error', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -686,7 +691,7 @@ router.post('/:type/enter', protect, async (req, res) => {
       tickets: user.tickets
     });
   } catch (error) {
-    console.error('Leaderboard entry error:', error);
+    logRouteError('Leaderboard entry error', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -722,7 +727,7 @@ router.get('/payouts', async (req, res) => {
       totalPages: Math.ceil(total / limit)
     });
   } catch (error) {
-    console.error('Get payouts error:', error);
+    logRouteError('Get payouts error', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -737,7 +742,7 @@ router.get('/payouts/precheck', async (req, res) => {
     const precheck = await getTreasuryPrecheck();
     res.json({ success: true, ...precheck });
   } catch (error) {
-    console.error('Payout precheck error:', error);
+    logRouteError('Payout precheck error', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -819,7 +824,7 @@ router.get('/:type', protect, async (req, res) => {
       userGlobalPosition
     });
   } catch (error) {
-    console.error('Get leaderboard error:', error);
+    logRouteError('Get leaderboard error', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -843,7 +848,7 @@ router.post('/distribute/:type', async (req, res) => {
     }
     res.json(result);
   } catch (error) {
-    console.error('Distribute rewards error:', error);
+    logRouteError('Distribute rewards error', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -941,7 +946,7 @@ export const startLeaderboardRewardScheduler = () => {
         await queueEligibleTonPayouts();
         await processPendingTonPayouts(getNumber(process.env.TON_PAYOUT_DAILY_LIMIT, 50));
       } catch (error) {
-        console.error('Daily leaderboard auto distribute error:', error);
+        logRouteError('Daily leaderboard auto distribute error', error);
       } finally {
         schedulerInProgress = false;
       }
@@ -954,7 +959,7 @@ export const startLeaderboardRewardScheduler = () => {
           await queueEligibleTonPayouts();
           await processPendingTonPayouts(getNumber(process.env.TON_PAYOUT_DAILY_LIMIT, 50));
         } catch (error) {
-          console.error('Daily leaderboard auto distribute error:', error);
+          logRouteError('Daily leaderboard auto distribute error', error);
         } finally {
           schedulerInProgress = false;
         }
@@ -983,7 +988,7 @@ export const startLeaderboardRewardScheduler = () => {
         lastKeys.monthly = currentMonthly;
       }
     } catch (error) {
-      console.error('Leaderboard reward scheduler error:', error);
+      logRouteError('Leaderboard reward scheduler error', error);
     } finally {
       schedulerInProgress = false;
     }
@@ -1002,7 +1007,7 @@ router.post('/payouts/process', async (req, res) => {
     const result = await processPendingTonPayouts(limit);
     res.json({ success: true, ...result });
   } catch (error) {
-    console.error('Process payouts error:', error);
+    logRouteError('Process payouts error', error);
     res.status(500).json({ message: 'Server error' });
   }
 });

@@ -9,6 +9,7 @@ import {
   validateTreasuryWallet,
   getTreasuryPrecheck
 } from './toncenter.js';
+import { sanitizeError } from '../utils/safeError.js';
 
 const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
@@ -195,7 +196,7 @@ const processSinglePayout = async (payout) => {
     payout.lastError = error.message;
     await payout.save();
     logger.error({
-      err: error,
+      err: sanitizeError(error),
       payoutId: payout._id.toString(),
       telegramId: payout.telegramId,
       walletAddress: payout.walletAddress,
@@ -266,7 +267,7 @@ export const initTelegramBot = () => {
           );
         }
       } catch (error) {
-        logger.error({ err: error, chatId }, 'Error handling /start command');
+        logger.error({ err: sanitizeError(error), chatId }, 'Error handling /start command');
         await bot.sendMessage(
           chatId,
           `Something went wrong! Please try again later. 🔧`
@@ -312,7 +313,7 @@ export const initTelegramBot = () => {
         await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
         logger.info({ telegramId, status }, 'Admin viewed payouts');
       } catch (error) {
-        logger.error({ err: error, chatId }, 'Error in /payouts command');
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /payouts command');
         await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
       }
     });
@@ -364,7 +365,7 @@ export const initTelegramBot = () => {
         await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
         logger.info({ telegramId, processed, manual, failed }, 'Admin processed payouts');
       } catch (error) {
-        logger.error({ err: error, chatId }, 'Error in /process command');
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /process command');
         await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
       }
     });
@@ -402,7 +403,7 @@ export const initTelegramBot = () => {
         await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
         logger.info({ telegramId, ready: status.ready, reason: status.reason }, 'Admin ran payout precheck');
       } catch (error) {
-        logger.error({ err: error, chatId }, 'Error in /precheck command');
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /precheck command');
         await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
       }
     });
@@ -444,7 +445,7 @@ export const initTelegramBot = () => {
         await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
         logger.info({ telegramId }, 'Admin viewed stats');
       } catch (error) {
-        logger.error({ err: error, chatId }, 'Error in /stats command');
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /stats command');
         await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
       }
     });
@@ -456,23 +457,23 @@ export const initTelegramBot = () => {
           logger.info({ webhookUrl }, 'Telegram bot webhook configured');
         })
         .catch((error) => {
-          logger.error({ err: error, webhookUrl }, 'Failed to set Telegram webhook');
+          logger.error({ err: sanitizeError(error), webhookUrl }, 'Failed to set Telegram webhook');
         });
 
       bot.on('webhook_error', (error) => {
-        logger.error({ err: error }, 'Telegram bot webhook error');
+        logger.error({ err: sanitizeError(error) }, 'Telegram bot webhook error');
       });
     } else {
       // Handle errors
       bot.on('polling_error', (error) => {
-        logger.error({ err: error }, 'Telegram bot polling error');
+        logger.error({ err: sanitizeError(error) }, 'Telegram bot polling error');
       });
     }
 
     logger.info('Telegram bot initialized successfully');
     return bot;
   } catch (error) {
-    logger.error({ err: error }, 'Failed to initialize Telegram bot');
+    logger.error({ err: sanitizeError(error) }, 'Failed to initialize Telegram bot');
     return null;
   }
 };
@@ -519,7 +520,7 @@ export const handleTelegramWebhook = async (req, res) => {
     bot.processUpdate(req.body);
     return res.sendStatus(200);
   } catch (error) {
-    logger.error({ err: error }, 'Telegram webhook processing error');
+    logger.error({ err: sanitizeError(error) }, 'Telegram webhook processing error');
     return res.status(500).send('Webhook error');
   }
 };
@@ -574,7 +575,7 @@ export const sendDailyBroadcast = async () => {
     logger.info({ sent, failed }, 'Daily broadcast completed');
     return { sent, failed };
   } catch (error) {
-    logger.error({ err: error }, 'Error during daily broadcast');
+    logger.error({ err: sanitizeError(error) }, 'Error during daily broadcast');
     return { sent: 0, failed: 0, error: error.message };
   }
 };
