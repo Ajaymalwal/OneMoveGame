@@ -18,6 +18,7 @@ const getToncenterConfig = () => {
   const mnemonic = process.env.TON_TREASURY_MNEMONIC || '';
   const treasuryWallet = process.env.TON_TREASURY_WALLET || '';
   const walletVersionRaw = (process.env.TON_TREASURY_WALLET_VERSION || 'v4').toLowerCase();
+  const subwalletNumber = Number.parseInt(process.env.TON_TREASURY_SUBWALLET_NUMBER || '0', 10);
   const workchain = Number.parseInt(process.env.TON_TREASURY_WORKCHAIN || '0', 10);
   const transferTimeoutMs = Number.parseInt(process.env.TON_TRANSFER_TIMEOUT_MS || '45000', 10);
 
@@ -32,6 +33,7 @@ const getToncenterConfig = () => {
     mnemonic,
     treasuryWallet,
     walletVersion,
+    subwalletNumber: Number.isFinite(subwalletNumber) ? subwalletNumber : 0,
     workchain: Number.isFinite(workchain) ? workchain : 0,
     transferTimeoutMs: Number.isFinite(transferTimeoutMs) ? transferTimeoutMs : 45000
   };
@@ -79,9 +81,9 @@ const getTonClient = () => {
 };
 
 const getWalletContext = async () => {
-  const { mnemonic, workchain, walletVersion } = getToncenterConfig();
+  const { mnemonic, workchain, walletVersion, network, subwalletNumber } = getToncenterConfig();
   const normalizedMnemonic = mnemonic.trim().toLowerCase();
-  const cacheKey = `${normalizedMnemonic}|${workchain}|${walletVersion}`;
+  const cacheKey = `${normalizedMnemonic}|${workchain}|${walletVersion}|${network}|${subwalletNumber}`;
 
   if (cachedWalletContext && cachedWalletContextKey === cacheKey) {
     return cachedWalletContext;
@@ -96,7 +98,15 @@ const getWalletContext = async () => {
   const wallet = walletVersion === 'v5r1'
     ? WalletContractV5R1.create({
       workchain,
-      publicKey: keyPair.publicKey
+      publicKey: keyPair.publicKey,
+      walletId: {
+        networkGlobalId: network === 'testnet' ? -3 : -239,
+        context: {
+          walletVersion: 'v5r1',
+          workchain,
+          subwalletNumber
+        }
+      }
     })
     : WalletContractV4.create({
       workchain,
@@ -270,6 +280,7 @@ export const getTreasuryPrecheck = async () => {
     mode,
     network: config.network,
     walletVersion: config.walletVersion,
+    subwalletNumber: config.subwalletNumber,
     endpoint: config.endpoint,
     configured: !configError,
     configError,

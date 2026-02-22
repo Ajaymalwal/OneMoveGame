@@ -387,6 +387,7 @@ export const initTelegramBot = () => {
           `Mode: ${status.mode}\n` +
           `Network: ${status.network}\n` +
           `Wallet version: ${status.walletVersion || 'v4'}\n` +
+          `Subwallet: ${status.subwalletNumber ?? 0}\n` +
           `Configured: ${status.configured ? '✅' : '❌'}\n` +
           `Wallet match: ${status.walletMatch === false ? '❌' : '✅'}\n` +
           `Wallet active: ${status.walletActivated ? '✅' : '❌'}\n` +
