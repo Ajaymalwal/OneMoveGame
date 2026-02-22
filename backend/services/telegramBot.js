@@ -2,6 +2,12 @@ import TelegramBot from 'node-telegram-bot-api';
 import User from '../models/User.js';
 import TonPayout from '../models/TonPayout.js';
 import pino from 'pino';
+import {
+  isToncenterConfigured,
+  sendTonTransfer,
+  getToncenterConfigError,
+  validateTreasuryWallet
+} from './toncenter.js';
 
 const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
@@ -12,6 +18,12 @@ let bot = null;
 const lastAlertAt = new Map();
 let dailyBroadcastTimer = null;
 let dailyBroadcastSchedulerStarted = false;
+
+const getTonPayoutMode = () => process.env.TON_PAYOUT_MODE || 'manual';
+const getTonPayoutMaxAttempts = () => {
+  const value = Number.parseInt(process.env.TON_PAYOUT_MAX_ATTEMPTS || '5', 10);
+  return Number.isFinite(value) ? value : 5;
+};
 
 const getBroadcastTimeZone = () => process.env.TELEGRAM_BROADCAST_TIMEZONE || 'Asia/Kolkata';
 
@@ -105,18 +117,57 @@ const isAdmin = (telegramId) => {
  */
 const processSinglePayout = async (payout) => {
   try {
+    if (!payout) return { success: false, status: 'failed', error: 'missing_payout' };
+    if (payout.status === 'paid') return { success: true, status: 'paid' };
+    if (payout.attempts >= getTonPayoutMaxAttempts()) {
+      return { success: false, status: 'failed', error: 'max_attempts' };
+    }
+
+    if (payout.netAmount <= 0) {
+      payout.status = 'failed';
+      payout.lastError = 'net_amount_zero';
+      await payout.save();
+      return { success: false, status: 'failed', error: payout.lastError };
+    }
+
     payout.status = 'processing';
     payout.attempts += 1;
     payout.lastAttemptAt = new Date();
     await payout.save();
 
-    // Here you would integrate with actual payment provider
-    // For now, mark as manual review needed
-    payout.status = 'manual';
-    payout.lastError = 'Manual review required - use admin panel';
+    if (getTonPayoutMode() !== 'auto' || !isToncenterConfigured()) {
+      payout.status = 'manual';
+      payout.lastError = getToncenterConfigError() || 'toncenter_not_configured';
+      await payout.save();
+      return { success: false, status: 'manual', error: payout.lastError };
+    }
+
+    const treasuryCheck = await validateTreasuryWallet();
+    if (!treasuryCheck.ok && treasuryCheck.reason === 'wallet_mismatch') {
+      payout.status = 'manual';
+      payout.lastError = 'treasury_wallet_mismatch';
+      payout.providerResponse = treasuryCheck;
+      await payout.save();
+      return { success: false, status: 'manual', error: payout.lastError };
+    }
+
+    const response = await sendTonTransfer({
+      toAddress: payout.walletAddress,
+      amountTon: payout.netAmount
+    });
+
+    payout.status = 'paid';
+    payout.lastError = null;
+    payout.providerResponse = response;
     await payout.save();
 
-    return { success: false, status: 'manual' };
+    const user = await User.findOne({ telegramId: payout.telegramId });
+    if (user) {
+      user.tonPending = Math.max(0, (user.tonPending || 0) - payout.amount);
+      await user.save();
+    }
+
+    return { success: true, status: 'paid' };
   } catch (error) {
     payout.status = 'failed';
     payout.lastError = error.message;
