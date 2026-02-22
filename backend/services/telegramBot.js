@@ -177,6 +177,19 @@ const processSinglePayout = async (payout) => {
 
     return { success: true, status: 'paid' };
   } catch (error) {
+    if (error.code === 'WALLET_NOT_INITIALIZED') {
+      payout.status = 'manual';
+      payout.lastError = `wallet_not_initialized: ${error.details}`;
+      payout.providerResponse = { error: error.message, details: error.details };
+      await payout.save();
+      logger.warn({
+        payoutId: payout._id.toString(),
+        telegramId: payout.telegramId,
+        message: error.details
+      }, 'Wallet not initialized - marked manual review');
+      return { success: false, status: 'manual', error: payout.lastError };
+    }
+
     payout.status = 'failed';
     payout.lastError = error.message;
     await payout.save();

@@ -172,6 +172,24 @@ const processTonPayout = async (payout) => {
 
     return { status: 'paid' };
   } catch (error) {
+    if (error.code === 'WALLET_NOT_INITIALIZED') {
+      payout.status = 'manual';
+      payout.lastError = `wallet_not_initialized: ${error.details}`;
+      payout.providerResponse = { error: error.message, details: error.details };
+      await payout.save();
+
+      await trackServerEvent('ton_payout_manual', {
+        source: payout.source,
+        periodKey: payout.periodKey,
+        amount: payout.amount,
+        netAmount: payout.netAmount,
+        attempts: payout.attempts,
+        reason: 'wallet_not_initialized'
+      }, payout.telegramId);
+
+      return { status: 'manual', reason: payout.lastError };
+    }
+
     payout.status = 'failed';
     payout.lastError = error.message;
     payout.providerResponse = { error: error.message };

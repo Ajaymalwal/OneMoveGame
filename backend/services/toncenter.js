@@ -117,18 +117,28 @@ export const sendTonTransfer = async ({ toAddress, amountTon }) => {
   const walletContract = client.open(wallet);
   const seqno = await walletContract.getSeqno();
 
-  await walletContract.sendTransfer({
-    seqno,
-    secretKey: keyPair.secretKey,
-    sendMode: SendMode.PAY_GAS_SEPARATELY + SendMode.IGNORE_ERRORS,
-    messages: [
-      internal({
-        to: destination,
-        value: amountNano,
-        bounce: false
-      })
-    ]
-  });
+  try {
+    await walletContract.sendTransfer({
+      seqno,
+      secretKey: keyPair.secretKey,
+      sendMode: SendMode.PAY_GAS_SEPARATELY + SendMode.IGNORE_ERRORS,
+      messages: [
+        internal({
+          to: destination,
+          value: amountNano,
+          bounce: false
+        })
+      ]
+    });
+  } catch (error) {
+    if (error.message?.includes('Failed to unpack account state') || error.message?.includes('account_state')) {
+      const err = new Error('wallet_not_initialized');
+      err.code = 'WALLET_NOT_INITIALIZED';
+      err.details = 'Treasury wallet not initialized on-chain. Send 0.1+ TON to activate it first.';
+      throw err;
+    }
+    throw error;
+  }
 
   const confirmedSeqno = await waitForSeqnoAdvance(
     walletContract,
