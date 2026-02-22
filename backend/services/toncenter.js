@@ -1,3 +1,5 @@
+import { createHash } from 'crypto';
+
 const DEFAULT_MAINNET_ENDPOINT = 'https://toncenter.com/api/v2/jsonRPC';
 const DEFAULT_TESTNET_ENDPOINT = 'https://testnet.toncenter.com/api/v2/jsonRPC';
 
@@ -92,7 +94,7 @@ export const getTreasuryWalletAddress = async () => {
 
   // Placeholder: in production, derive from mnemonic using @ton/crypto
   // For now, return a formatted placeholder based on mnemonic hash
-  const hash = require('crypto').createHash('sha256').update(mnemonic).digest('hex');
+  const hash = createHash('sha256').update(mnemonic).digest('hex');
   const shortHash = hash.substring(0, 40);
   return `0:${shortHash}`;
 };
