@@ -52,6 +52,12 @@ Every day at 8:00 AM UTC, all users receive:
 - Returns summary of results
 - Example: `/process 25`
 
+**`/precheck`** - Check TON payout readiness
+- Verifies TON config and payout mode
+- Validates derived treasury wallet matches configured wallet
+- Checks treasury wallet activation state, balance, and seqno
+- Shows whether auto-payout is ready before running `/process`
+
 **`/stats`** - View system statistics
 - Shows payout status counts
 - Shows total user count
@@ -82,6 +88,7 @@ scheduledTime.setUTCHours(8, 0, 0, 0); // Change 8 to your desired hour
 3. The daily broadcast will run automatically at 8 AM UTC
 4. Test admin commands (if authorized):
    - `/stats` - View system stats
+   - `/precheck` - Verify TON payout readiness
    - `/payouts` - View pending payouts
    - `/process 5` - Process 5 payouts
 

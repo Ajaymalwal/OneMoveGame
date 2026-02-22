@@ -13,7 +13,8 @@ import {
   isToncenterConfigured,
   sendTonTransfer,
   getToncenterConfigError,
-  validateTreasuryWallet
+  validateTreasuryWallet,
+  getTreasuryPrecheck
 } from '../services/toncenter.js';
 
 const router = express.Router();
@@ -722,6 +723,21 @@ router.get('/payouts', async (req, res) => {
     });
   } catch (error) {
     console.error('Get payouts error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+router.get('/payouts/precheck', async (req, res) => {
+  try {
+    const token = req.headers['x-cron-token'] || req.query.token;
+    if (process.env.LEADERBOARD_DISTRIBUTE_TOKEN && token !== process.env.LEADERBOARD_DISTRIBUTE_TOKEN) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    const precheck = await getTreasuryPrecheck();
+    res.json({ success: true, ...precheck });
+  } catch (error) {
+    console.error('Payout precheck error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });

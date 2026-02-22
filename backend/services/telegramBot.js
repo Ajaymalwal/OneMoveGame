@@ -6,7 +6,8 @@ import {
   isToncenterConfigured,
   sendTonTransfer,
   getToncenterConfigError,
-  validateTreasuryWallet
+  validateTreasuryWallet,
+  getTreasuryPrecheck
 } from './toncenter.js';
 
 const logger = pino({
@@ -368,6 +369,42 @@ export const initTelegramBot = () => {
       }
     });
 
+    // Admin: /precheck command
+    bot.onText(/\/precheck/, async (msg) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        const status = await getTreasuryPrecheck();
+
+        const message =
+          `🧪 *TON Payout Precheck*\n\n` +
+          `Mode: ${status.mode}\n` +
+          `Network: ${status.network}\n` +
+          `Configured: ${status.configured ? '✅' : '❌'}\n` +
+          `Wallet match: ${status.walletMatch === false ? '❌' : '✅'}\n` +
+          `Wallet active: ${status.walletActivated ? '✅' : '❌'}\n` +
+          `State: ${status.walletState || 'unknown'}\n` +
+          `Balance: ${status.balanceTon ?? '0'} TON\n` +
+          `Seqno: ${status.seqno ?? 'n/a'}\n` +
+          `Ready: ${status.ready ? '✅' : '❌'}\n` +
+          `Reason: ${status.reason || 'unknown'}\n\n` +
+          `Derived wallet:\n${status.derivedWallet || 'n/a'}\n\n` +
+          `Expected wallet:\n${status.expectedWallet || 'n/a'}`;
+
+        await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
+        logger.info({ telegramId, ready: status.ready, reason: status.reason }, 'Admin ran payout precheck');
+      } catch (error) {
+        logger.error({ err: error, chatId }, 'Error in /precheck command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
     // Admin: /stats command
     bot.onText(/\/stats/, async (msg) => {
       const chatId = msg.chat.id;
@@ -399,6 +436,7 @@ export const initTelegramBot = () => {
           `Commands:\n` +
           `/payouts [status] - View payouts\n` +
           `/process [limit] - Process payouts\n` +
+          `/precheck - Check payout readiness\n` +
           `/stats - View stats`;
 
         await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });

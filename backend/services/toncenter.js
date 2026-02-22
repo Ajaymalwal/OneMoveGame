@@ -47,6 +47,20 @@ const normalizeAddress = (value) => {
   }
 };
 
+const formatNanoToTon = (value) => {
+  if (value === null || value === undefined) return null;
+
+  const nano = typeof value === 'bigint' ? value : BigInt(value);
+  const sign = nano < 0n ? '-' : '';
+  const absolute = nano < 0n ? -nano : nano;
+  const whole = absolute / 1000000000n;
+  const fractional = absolute % 1000000000n;
+  const fractionalText = fractional.toString().padStart(9, '0').replace(/0+$/, '');
+
+  if (!fractionalText) return `${sign}${whole.toString()}`;
+  return `${sign}${whole.toString()}.${fractionalText}`;
+};
+
 const getTonClient = () => {
   const { endpoint, apiKey } = getToncenterConfig();
   const key = `${endpoint}|${apiKey}`;
@@ -99,6 +113,22 @@ const waitForSeqnoAdvance = async (walletContract, startSeqno, timeoutMs) => {
   throw new Error('transfer_confirmation_timeout');
 };
 
+const isWalletNotInitializedError = (error) => {
+  const responseError = error?.response?.data?.error;
+  const text = [
+    error?.message,
+    typeof responseError === 'string' ? responseError : '',
+    error?.response?.statusText
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  return text.includes('failed to unpack account state') ||
+    text.includes('cannot apply external message to current state') ||
+    text.includes('account_state');
+};
+
 export const sendTonTransfer = async ({ toAddress, amountTon }) => {
   const config = getToncenterConfig();
   
@@ -131,10 +161,11 @@ export const sendTonTransfer = async ({ toAddress, amountTon }) => {
       ]
     });
   } catch (error) {
-    if (error.message?.includes('Failed to unpack account state') || error.message?.includes('account_state')) {
+    if (isWalletNotInitializedError(error)) {
       const err = new Error('wallet_not_initialized');
       err.code = 'WALLET_NOT_INITIALIZED';
       err.details = 'Treasury wallet not initialized on-chain. Send 0.1+ TON to activate it first.';
+      err.cause = error;
       throw err;
     }
     throw error;
@@ -199,4 +230,86 @@ export const validateTreasuryWallet = async () => {
   }
 
   return { ok: true, walletAddress: actual, mode: 'auto' };
+};
+
+export const getTreasuryPrecheck = async () => {
+  const config = getToncenterConfig();
+  const mode = process.env.TON_PAYOUT_MODE || 'manual';
+  const configError = getToncenterConfigError();
+
+  const result = {
+    mode,
+    network: config.network,
+    endpoint: config.endpoint,
+    configured: !configError,
+    configError,
+    expectedWallet: config.treasuryWallet || null,
+    derivedWallet: null,
+    walletMatch: null,
+    walletState: null,
+    walletActivated: false,
+    balanceNano: null,
+    balanceTon: null,
+    seqno: null,
+    ready: false,
+    reason: null
+  };
+
+  if (mode !== 'auto') {
+    result.reason = 'payout_mode_not_auto';
+    return result;
+  }
+
+  if (configError) {
+    result.reason = configError;
+    return result;
+  }
+
+  try {
+    const derivedWallet = await getTreasuryWalletAddress();
+    result.derivedWallet = derivedWallet;
+
+    const expected = normalizeAddress(config.treasuryWallet);
+    const derived = normalizeAddress(derivedWallet);
+
+    if (config.treasuryWallet) {
+      result.walletMatch = expected === derived;
+      if (!result.walletMatch) {
+        result.reason = 'wallet_mismatch';
+        return result;
+      }
+    } else {
+      result.walletMatch = true;
+    }
+
+    const client = getTonClient();
+    const walletAddress = Address.parse(derivedWallet);
+    const state = await client.getContractState(walletAddress);
+
+    result.walletState = state?.state || 'unknown';
+    result.walletActivated = result.walletState === 'active';
+    result.balanceNano = state?.balance?.toString?.() || null;
+    result.balanceTon = result.balanceNano ? formatNanoToTon(result.balanceNano) : null;
+
+    if (!result.walletActivated) {
+      result.reason = 'wallet_not_initialized';
+      return result;
+    }
+
+    try {
+      const { wallet } = await getWalletContext();
+      const walletContract = client.open(wallet);
+      result.seqno = await walletContract.getSeqno();
+    } catch {
+      result.seqno = null;
+    }
+
+    result.ready = true;
+    result.reason = 'ok';
+    return result;
+  } catch (error) {
+    result.reason = 'precheck_failed';
+    result.error = error.message;
+    return result;
+  }
 };
