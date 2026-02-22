@@ -134,6 +134,24 @@ const processTonPayout = async (payout) => {
       amountTon: payout.netAmount
     });
 
+    if (response?.mode === 'manual') {
+      payout.status = 'manual';
+      payout.lastError = 'manual_processing_required';
+      payout.providerResponse = response;
+      await payout.save();
+
+      await trackServerEvent('ton_payout_manual', {
+        source: payout.source,
+        periodKey: payout.periodKey,
+        amount: payout.amount,
+        netAmount: payout.netAmount,
+        attempts: payout.attempts,
+        reason: 'manual_transfer_mode'
+      }, payout.telegramId);
+
+      return { status: 'manual', reason: payout.lastError };
+    }
+
     payout.status = 'paid';
     payout.lastError = null;
     payout.providerResponse = response;

@@ -156,6 +156,14 @@ const processSinglePayout = async (payout) => {
       amountTon: payout.netAmount
     });
 
+    if (response?.mode === 'manual') {
+      payout.status = 'manual';
+      payout.lastError = 'manual_processing_required';
+      payout.providerResponse = response;
+      await payout.save();
+      return { success: false, status: 'manual', error: payout.lastError };
+    }
+
     payout.status = 'paid';
     payout.lastError = null;
     payout.providerResponse = response;

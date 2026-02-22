@@ -1,7 +1,13 @@
-import { createHash } from 'crypto';
+import { Address, TonClient, WalletContractV4, internal, toNano, SendMode } from '@ton/ton';
+import { mnemonicToPrivateKey } from '@ton/crypto';
 
 const DEFAULT_MAINNET_ENDPOINT = 'https://toncenter.com/api/v2/jsonRPC';
 const DEFAULT_TESTNET_ENDPOINT = 'https://testnet.toncenter.com/api/v2/jsonRPC';
+
+let cachedClient = null;
+let cachedClientKey = null;
+let cachedWalletContext = null;
+let cachedWalletContextKey = null;
 
 const getToncenterConfig = () => {
   const network = (process.env.TON_NETWORK || 'mainnet').toLowerCase();
@@ -11,13 +17,17 @@ const getToncenterConfig = () => {
   const apiKey = process.env.TONCENTER_API_KEY || '';
   const mnemonic = process.env.TON_TREASURY_MNEMONIC || '';
   const treasuryWallet = process.env.TON_TREASURY_WALLET || '';
+  const workchain = Number.parseInt(process.env.TON_TREASURY_WORKCHAIN || '0', 10);
+  const transferTimeoutMs = Number.parseInt(process.env.TON_TRANSFER_TIMEOUT_MS || '45000', 10);
 
   return {
     network,
     endpoint,
     apiKey,
     mnemonic,
-    treasuryWallet
+    treasuryWallet,
+    workchain: Number.isFinite(workchain) ? workchain : 0,
+    transferTimeoutMs: Number.isFinite(transferTimeoutMs) ? transferTimeoutMs : 45000
   };
 };
 
@@ -26,40 +36,68 @@ export const isToncenterConfigured = () => {
   return Boolean(apiKey && mnemonic);
 };
 
-const callToncenterAPI = async (method, params = []) => {
-  const { endpoint, apiKey } = getToncenterConfig();
-  
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': apiKey
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      method,
-      params,
-      id: Date.now()
-    })
-  });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  if (!response.ok) {
-    throw new Error(`Toncenter API error: ${response.status} ${response.statusText}`);
+const normalizeAddress = (value) => {
+  if (!value) return null;
+  try {
+    return Address.parse(value).toString({ bounceable: false, testOnly: false });
+  } catch {
+    return null;
   }
-
-  const data = await response.json();
-  if (data.error) {
-    throw new Error(`Toncenter RPC error: ${data.error.message}`);
-  }
-
-  return data.result;
 };
 
-/**
- * Simplified Toncenter integration without SDK dependencies
- * For production use, implement proper key management with @ton/crypto
- * Currently supports manual payout mode and configuration validation
- */
+const getTonClient = () => {
+  const { endpoint, apiKey } = getToncenterConfig();
+  const key = `${endpoint}|${apiKey}`;
+
+  if (cachedClient && cachedClientKey === key) return cachedClient;
+
+  cachedClient = new TonClient({ endpoint, apiKey: apiKey || undefined });
+  cachedClientKey = key;
+  return cachedClient;
+};
+
+const getWalletContext = async () => {
+  const { mnemonic, workchain } = getToncenterConfig();
+  const normalizedMnemonic = mnemonic.trim().toLowerCase();
+  const cacheKey = `${normalizedMnemonic}|${workchain}`;
+
+  if (cachedWalletContext && cachedWalletContextKey === cacheKey) {
+    return cachedWalletContext;
+  }
+
+  const words = normalizedMnemonic.split(/\s+/).filter(Boolean);
+  if (words.length !== 24) {
+    throw new Error('invalid_mnemonic_word_count');
+  }
+
+  const keyPair = await mnemonicToPrivateKey(words);
+  const wallet = WalletContractV4.create({
+    workchain,
+    publicKey: keyPair.publicKey
+  });
+
+  cachedWalletContext = {
+    wallet,
+    keyPair,
+    address: wallet.address
+  };
+  cachedWalletContextKey = cacheKey;
+  return cachedWalletContext;
+};
+
+const waitForSeqnoAdvance = async (walletContract, startSeqno, timeoutMs) => {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const seqno = await walletContract.getSeqno();
+    if (seqno > startSeqno) return seqno;
+    await sleep(1500);
+  }
+
+  throw new Error('transfer_confirmation_timeout');
+};
 
 export const sendTonTransfer = async ({ toAddress, amountTon }) => {
   const config = getToncenterConfig();
@@ -68,41 +106,66 @@ export const sendTonTransfer = async ({ toAddress, amountTon }) => {
     throw new Error('Toncenter not fully configured. Set TONCENTER_API_KEY and TON_TREASURY_MNEMONIC.');
   }
 
-  // For now, return a placeholder response
-  // In production with proper crypto setup, this would build and send the transaction
-  console.warn('[TON] Transfer request queued for manual processing:', {
-    toAddress,
-    amountTon,
-    timestamp: new Date().toISOString()
+  const destination = Address.parse(toAddress);
+  const amountNano = toNano(String(amountTon));
+  if (amountNano <= 0n) {
+    throw new Error('invalid_transfer_amount');
+  }
+
+  const client = getTonClient();
+  const { wallet, keyPair, address } = await getWalletContext();
+  const walletContract = client.open(wallet);
+  const seqno = await walletContract.getSeqno();
+
+  await walletContract.sendTransfer({
+    seqno,
+    secretKey: keyPair.secretKey,
+    sendMode: SendMode.PAY_GAS_SEPARATELY + SendMode.IGNORE_ERRORS,
+    messages: [
+      internal({
+        to: destination,
+        value: amountNano,
+        bounce: false
+      })
+    ]
   });
+
+  const confirmedSeqno = await waitForSeqnoAdvance(
+    walletContract,
+    seqno,
+    config.transferTimeoutMs
+  );
 
   return {
     ok: true,
-    mode: 'manual',
-    toAddress,
+    mode: 'auto',
+    network: config.network,
+    fromAddress: address.toString({ bounceable: false, testOnly: config.network === 'testnet' }),
+    toAddress: destination.toString({ bounceable: false, testOnly: config.network === 'testnet' }),
     amountTon,
-    message: 'Transfer queued for manual processing. Implement proper @ton/crypto integration for automated transfers.'
+    amountNano: amountNano.toString(),
+    seqno,
+    confirmedSeqno
   };
 };
 
 export const getTreasuryWalletAddress = async () => {
-  const { mnemonic } = getToncenterConfig();
+  const { mnemonic, network } = getToncenterConfig();
   
   if (!mnemonic) {
     throw new Error('TON_TREASURY_MNEMONIC not configured');
   }
 
-  // Placeholder: in production, derive from mnemonic using @ton/crypto
-  // For now, return a formatted placeholder based on mnemonic hash
-  const hash = createHash('sha256').update(mnemonic).digest('hex');
-  const shortHash = hash.substring(0, 40);
-  return `0:${shortHash}`;
+  const { address } = await getWalletContext();
+  return address.toString({ bounceable: false, testOnly: network === 'testnet' });
 };
 
 export const getToncenterConfigError = () => {
   const { apiKey, mnemonic } = getToncenterConfig();
   if (!apiKey) return 'missing_api_key';
   if (!mnemonic) return 'missing_mnemonic';
+  const words = mnemonic.trim().split(/\s+/).filter(Boolean);
+  if (words.length !== 24) return 'invalid_mnemonic';
   return null;
 };
 
@@ -111,6 +174,19 @@ export const validateTreasuryWallet = async () => {
   if (!treasuryWallet) return { ok: true, reason: 'not_set' };
 
   const walletAddress = await getTreasuryWalletAddress();
-  // Simplified validation - in production with proper crypto, verify derivation
-  return { ok: true, walletAddress, mode: 'manual' };
+  const expected = normalizeAddress(treasuryWallet);
+  const actual = normalizeAddress(walletAddress);
+
+  if (!expected) return { ok: false, reason: 'invalid_treasury_wallet_format', walletAddress };
+  if (!actual) return { ok: false, reason: 'invalid_derived_wallet', walletAddress };
+  if (expected !== actual) {
+    return {
+      ok: false,
+      reason: 'wallet_mismatch',
+      expectedWallet: expected,
+      derivedWallet: actual
+    };
+  }
+
+  return { ok: true, walletAddress: actual, mode: 'auto' };
 };
