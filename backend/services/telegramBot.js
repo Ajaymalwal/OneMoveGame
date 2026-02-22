@@ -180,6 +180,15 @@ const processSinglePayout = async (payout) => {
     payout.status = 'failed';
     payout.lastError = error.message;
     await payout.save();
+    logger.error({
+      err: error,
+      payoutId: payout._id.toString(),
+      telegramId: payout.telegramId,
+      walletAddress: payout.walletAddress,
+      amountTon: payout.netAmount,
+      message: error.message,
+      stack: error.stack
+    }, 'Payout processing failed in bot');
     return { success: false, status: 'failed', error: error.message };
   }
 };

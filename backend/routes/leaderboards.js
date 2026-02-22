@@ -177,6 +177,16 @@ const processTonPayout = async (payout) => {
     payout.providerResponse = { error: error.message };
     await payout.save();
 
+    console.error('TON payout processing failed:', {
+      payoutId: payout._id.toString(),
+      telegramId: payout.telegramId,
+      walletAddress: payout.walletAddress,
+      amountTon: payout.netAmount,
+      errorMessage: error.message,
+      errorStack: error.stack,
+      errorName: error.name
+    });
+
     await trackServerEvent('ton_payout_failed', {
       source: payout.source,
       periodKey: payout.periodKey,
