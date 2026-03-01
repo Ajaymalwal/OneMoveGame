@@ -58,29 +58,17 @@ export const updateCoinLeaderboards = async (user, coinDelta) => {
   await LeaderboardEntry.updateOne(
     { type: 'weekly', periodKey: weeklyKey, telegramId },
     {
-      $setOnInsert: {
-        type: 'weekly',
-        periodKey: weeklyKey,
-        telegramId
-      },
       $set: { username },
       $inc: { score: coinDelta }
-    },
-    { upsert: true }
+    }
   );
 
   const monthlyKey = getPeriodKey('monthly');
   await LeaderboardEntry.updateOne(
     { type: 'monthly', periodKey: monthlyKey, telegramId },
     {
-      $setOnInsert: {
-        type: 'monthly',
-        periodKey: monthlyKey,
-        telegramId
-      },
       $set: { username },
       $inc: { score: coinDelta }
-    },
-    { upsert: true }
+    }
   );
 };
