@@ -14,6 +14,7 @@ import {
 } from '../../utils/gameLogic'
 import { showInterstitialAd, showSmallAd } from '../../services/ads'
 import { trackEvent } from '../../services/analytics'
+import { userAPI } from '../../services/api'
 
 const GameScreen = ({
   gameState,
@@ -24,10 +25,8 @@ const GameScreen = ({
   onRetry,
   onTimeout,
   onTimeoutRetryWithCoins,
-  onTicketShopClick,
   coins = 0,
   retryCoinCost = 0,
-  ticketShopCost = 100,
   config
 }) => {
   const [showDirections, setShowDirections] = useState(false)
@@ -43,6 +42,8 @@ const GameScreen = ({
   const [puzzleValidation, setPuzzleValidation] = useState(null)
   const [isShuffling, setIsShuffling] = useState(false)
   const [hintMessage, setHintMessage] = useState('')
+  const [isHintPurchasing, setIsHintPurchasing] = useState(false)
+  const [isSolutionPurchasing, setIsSolutionPurchasing] = useState(false)
   const [timeLeft, setTimeLeft] = useState(() => config?.timers?.gameTimeLimitSeconds ?? 60)
   const [timedOut, setTimedOut] = useState(false)
   const [isTimeoutRetrying, setIsTimeoutRetrying] = useState(false)
@@ -183,14 +184,53 @@ const GameScreen = ({
   const handleHint = () => {
     const solution = getSolution()
     if (!solution) return
-    setGameState(prev => ({
-      ...prev,
-      hintUsed: true
-    }))
-    setHintMessage(`Hint: ${solution.type === 'row' ? 'Row' : 'Column'} contains the solution.`)
+    if (isHintPurchasing) return
+    setIsHintPurchasing(true)
+    userAPI.purchaseItem('main_hint_t1', 'coins', { source: 'game_hint' })
+      .then((response) => {
+        const balances = response?.data?.balances || {}
+        setGameState(prev => ({
+          ...prev,
+          hintUsed: true,
+          coins: balances.coins ?? prev.coins,
+          stars: balances.stars ?? prev.stars
+        }))
+        setHintMessage(`Hint: ${solution.type === 'row' ? 'Row' : 'Column'} contains the solution.`)
+      })
+      .catch((error) => {
+        console.error('Hint purchase failed:', error)
+        alert(error?.response?.data?.message || 'Hint purchase failed')
+      })
+      .finally(() => {
+        setIsHintPurchasing(false)
+      })
   }
 
-  const handleShowSolution = async () => {
+  const handleShowSolutionPurchase = async () => {
+    const solution = getSolution()
+    if (!solution || isSolutionPurchasing) return
+    setIsSolutionPurchasing(true)
+    try {
+      const response = await userAPI.purchaseItem('main_show_solution', 'coins', { source: 'game_solution' })
+      const balances = response?.data?.balances || {}
+      setGameState(prev => ({
+        ...prev,
+        solutionAdViewed: true,
+        coins: balances.coins ?? prev.coins,
+        stars: balances.stars ?? prev.stars
+      }))
+      const directionLabel = solution.direction?.toUpperCase() || ''
+      const indexLabel = Number.isInteger(solution.index) ? solution.index + 1 : ''
+      setHintMessage(`Solution: ${solution.type === 'row' ? 'Row' : 'Column'} ${indexLabel} ${directionLabel}`.trim())
+    } catch (error) {
+      console.error('Solution purchase failed:', error)
+      alert(error?.response?.data?.message || 'Solution purchase failed')
+    } finally {
+      setIsSolutionPurchasing(false)
+    }
+  }
+
+  const handleShowSolutionWithAd = async () => {
     const solution = getSolution()
     if (!solution) return
     try {
@@ -426,14 +466,6 @@ const GameScreen = ({
             <span className="material-symbols-outlined text-amber-500 text-[18px] sm:text-[20px]">monetization_on</span>
             <span className="text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-400 leading-none">{gameState.coins}</span>
           </div>
-          <button
-            onClick={onTicketShopClick}
-            className="flex items-center gap-1.5 px-2 sm:px-3 py-1 bg-blue-100 dark:bg-blue-900/30 rounded-full border border-blue-200 dark:border-blue-700/50 shadow-sm hover:bg-blue-200 dark:hover:bg-blue-900/50 transition-colors"
-            title="Buy ticket"
-          >
-            <span className="material-symbols-outlined text-blue-600 dark:text-blue-300 text-[18px] sm:text-[20px]">confirmation_number</span>
-            <span className="text-xs sm:text-sm font-bold text-blue-700 dark:text-blue-200 leading-none">{ticketShopCost}</span>
-          </button>
           <button 
             onClick={() => {
               trackEvent('help_open', { level: gameState.currentLevel })
@@ -483,13 +515,21 @@ const GameScreen = ({
           <div className="flex items-center gap-3">
             <button
               onClick={handleHint}
+              disabled={isHintPurchasing}
               className="px-4 py-2 rounded-xl bg-white dark:bg-surface-dark border border-zinc-200 dark:border-white/10 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:border-primary transition-colors"
             >
-              Hint (reward -5)
+              {isHintPurchasing ? 'Buying Hint...' : 'Hint (Coins/Stars/TON)'}
             </button>
             <button
-              onClick={handleShowSolution}
+              onClick={handleShowSolutionPurchase}
+              disabled={isSolutionPurchasing}
               className="px-4 py-2 rounded-xl bg-primary text-zinc-900 text-xs font-bold hover:bg-primary-dark transition-colors"
+            >
+              {isSolutionPurchasing ? 'Buying...' : 'Show Solution (Coins/Stars/TON)'}
+            </button>
+            <button
+              onClick={handleShowSolutionWithAd}
+              className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 border border-zinc-200 dark:border-white/10 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:border-primary transition-colors"
             >
               Show Solution (Ad)
             </button>

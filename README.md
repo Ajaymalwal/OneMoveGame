@@ -75,6 +75,10 @@ For full details, see [QUICK_START.md](QUICK_START.md).
 - **Tailwind CSS** - Styling
 - **Telegram Mini App SDK** - Telegram integration
 
+## Admin Bot Commands
+
+Telegram bot admin payout/broadcast commands are documented in [backend/README.md](backend/README.md) under **Telegram Bot Admin Ops**.
+
 ## Game Rules
 
 - 4×4 grid with numbers
@@ -83,6 +87,29 @@ For full details, see [QUICK_START.md](QUICK_START.md).
 - Win condition: Any row/column sum equals target
 - Coins are earned on wins and losses
 - Undo available via coins or ads
+
+## Reward Rules
+
+- New user join bonus: `+0.01 TON` (granted once at account creation)
+- First game played bonus: `+0.02 TON` (granted once on first submitted game)
+- First-hour speed bonus: `+0.01 TON` (extra, if first submitted game is within 1 hour of registration)
+- First submitted game can grant up to `0.03 TON` total (`0.02 + 0.01`) in addition to join bonus
+- Total welcome-path TON can be up to `0.04 TON` (`0.01 join + 0.02 first play + 0.01 first hour`)
+
+These bonuses are one-time and tracked server-side to prevent duplicate claims.
+
+## Daily Active (DA) Rules
+
+- DA appears at the top of the Tasks tab as the **Daily Active Line**.
+- Users can unlock only after they **play and win at least 1 game on the same day**.
+- Rewards alternate by day number in the active streak:
+	- Odd days (`1, 3, 5, ...`): `+0.01 TON` (TON icon)
+	- Even days (`2, 4, 6, ...`): coins (gift icon)
+- User must click **Unlock Today** to claim the reward after winning.
+- Streak advances only on successful claim; missing a day resets the next claim day to Day 1.
+- Day 1 is mapped to first-game bonus logic:
+	- If first-game TON bonus is not yet granted, Day 1 credits that bonus.
+	- If first-game bonus was already granted earlier, Day 1 claim is marked without duplicate TON credit.
 
 ## Development Workflow
 

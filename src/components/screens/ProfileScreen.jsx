@@ -8,6 +8,7 @@ import {
   getConnectedTonWallet,
   onTonWalletChange
 } from '../../services/tonConnect'
+import TonIcon from '../TonIcon'
 
 const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => {
   const cachedUser = user || getCachedUserData()
@@ -22,8 +23,7 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
   const [loading, setLoading] = useState(!cachedUser)
   const [refreshing, setRefreshing] = useState(false)
   const [referralInfo, setReferralInfo] = useState(null)
-  const [referralCodeInput, setReferralCodeInput] = useState('')
-  const [applyingReferral, setApplyingReferral] = useState(false)
+  const [referralRewards, setReferralRewards] = useState(null)
   const [tonWalletAddress, setTonWalletAddress] = useState(null)
   const [tonConnecting, setTonConnecting] = useState(false)
   const [stats, setStats] = useState({
@@ -53,11 +53,12 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
           setRefreshing(true)
         }
 
-        const [statsResponse, profileResponse, referralResponse, achievementsResponse] = await Promise.all([
+        const [statsResponse, profileResponse, referralResponse, achievementsResponse, referralRewardsResponse] = await Promise.all([
           userAPI.getStats(),
           userAPI.getProfile(),
           userAPI.getReferralInfo(),
-          userAPI.getAchievements()
+          userAPI.getAchievements(),
+          userAPI.getReferralRewards().catch(() => ({ data: null }))
         ])
 
         const statsData = statsResponse.data
@@ -95,6 +96,10 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
         if (referralResponse?.data) {
           setReferralInfo(referralResponse.data)
         }
+
+        if (referralRewardsResponse?.data) {
+          setReferralRewards(referralRewardsResponse.data)
+        }
       } catch (error) {
         console.error('Error fetching profile data:', error)
         const cachedUser = cachedSnapshot
@@ -123,13 +128,21 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
     fetchProfileData()
   }, [refreshKey])
 
+  const getReferralShareUrl = () => {
+    if (!referralInfo?.referralCode) return ''
+    const botUsernameRaw = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'onemovegamebot'
+    const botUsername = botUsernameRaw.replace('@', '')
+    return `https://t.me/${botUsername}?startapp=ref_${encodeURIComponent(referralInfo.referralCode)}`
+  }
+
   const handleCopyReferralCode = async () => {
-    if (!referralInfo?.referralCode) return
+    const shareUrl = getReferralShareUrl()
+    if (!shareUrl) return
     try {
-      await navigator.clipboard.writeText(referralInfo.referralCode)
-      alert('Referral code copied!')
+      await navigator.clipboard.writeText(shareUrl)
+      alert('Referral link copied!')
     } catch (error) {
-      console.error('Failed to copy referral code:', error)
+      console.error('Failed to copy referral link:', error)
     }
   }
 
@@ -183,38 +196,14 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
     }
   }
 
-  const handleApplyReferral = async () => {
-    if (!referralCodeInput.trim()) return
-    setApplyingReferral(true)
-    try {
-      const response = await userAPI.applyReferralCode(referralCodeInput.trim())
-      if (response.data?.success) {
-        setReferralCodeInput('')
-        setReferralInfo(prev => prev ? { ...prev, referredBy: true } : prev)
-        const profileResponse = await userAPI.getProfile()
-        if (profileResponse?.data?.coins !== undefined) {
-          setStats(prev => ({ ...prev, totalCoins: profileResponse.data.coins }))
-        }
-        alert(`Referral applied! You earned ${response.data.referredReward} coins.`)
-      }
-    } catch (error) {
-      console.error('Error applying referral:', error)
-      alert(error.response?.data?.message || 'Failed to apply referral code')
-    } finally {
-      setApplyingReferral(false)
-    }
-  }
-
   const handleShareReferral = async () => {
     if (!referralInfo?.referralCode) {
       alert('Referral code is not ready yet')
       return
     }
 
-    const botUsernameRaw = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'onemovegamebot'
-    const botUsername = botUsernameRaw.replace('@', '')
-    const shareUrl = `https://t.me/${botUsername}?startapp=ref_${encodeURIComponent(referralInfo.referralCode)}`
-    const shareText = `Join One Move Game! Use my referral code ${referralInfo.referralCode} to get bonus coins.`
+    const shareUrl = getReferralShareUrl()
+    const shareText = `Join One Move Game! Use my referral link to get up to 0.04 TON.`
 
     try {
       await shareTextWithApps({ text: shareText, url: shareUrl })
@@ -272,7 +261,7 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
             <p className="text-2xl font-extrabold text-blue-600 dark:text-blue-300">{stats.tickets}</p>
           </div>
           <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl border-2 border-emerald-200 dark:border-emerald-700/30 flex flex-col items-center justify-center">
-            <span className="material-symbols-outlined text-[32px] text-emerald-500">account_balance_wallet</span>
+            <TonIcon className="w-8 h-8 text-emerald-500" />
             <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase mt-2">TON</p>
             <p className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-300">{stats.tonBalance}</p>
             {stats.tonPending > 0 && (
@@ -403,10 +392,10 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
         <div className="mb-6">
           <h3 className="text-lg font-bold text-zinc-900 dark:text-white mb-3">Referral</h3>
           <div className="p-4 bg-white dark:bg-surface-dark rounded-2xl border border-zinc-200 dark:border-white/10">
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 uppercase font-semibold">Your Code</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 uppercase font-semibold">Your Referral Link</p>
             <div className="mt-2 flex items-center justify-between gap-2">
-              <div className="flex-1 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white font-bold">
-                {referralInfo?.referralCode || 'Loading...'}
+              <div className="flex-1 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white font-semibold text-xs break-all">
+                {getReferralShareUrl() || 'Loading...'}
               </div>
               <button
                 onClick={handleCopyReferralCode}
@@ -427,32 +416,42 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">Referrals</p>
                 <p className="text-lg font-bold text-zinc-900 dark:text-white">{referralInfo?.totalReferrals ?? 0}</p>
               </div>
-              <div className="p-3 rounded-xl bg-zinc-100 dark:bg-white/10">
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">Rewards</p>
-                <p className="text-lg font-bold text-amber-600 dark:text-amber-400">{referralInfo?.totalRewards ?? 0}</p>
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20">
+                <p className="text-xs text-amber-700 dark:text-amber-400">TON Earned</p>
+                <p className="text-lg font-bold text-amber-600 dark:text-amber-400">
+                  <TonIcon className="w-4 h-4 inline mr-1" />
+                  {referralRewards?.totalTonEarned?.toFixed(2) ?? '0.00'}
+                </p>
               </div>
             </div>
-            <div className="mt-4">
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-2">Apply a friend's code</p>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={referralCodeInput}
-                  onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
-                  className="flex-1 px-3 py-2 rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-white/5 text-zinc-900 dark:text-white font-semibold text-sm"
-                  placeholder="Enter code"
-                />
-                <button
-                  onClick={handleApplyReferral}
-                  disabled={applyingReferral || referralInfo?.referredBy}
-                  className="px-3 py-2 rounded-xl bg-primary text-zinc-900 font-bold disabled:opacity-50 text-sm whitespace-nowrap"
-                >
-                  {referralInfo?.referredBy ? 'Applied' : (applyingReferral ? 'Applying...' : 'Apply')}
-                </button>
+            <div className="mt-4 p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+              <p className="text-xs font-bold text-blue-700 dark:text-blue-300 mb-2">Referral Reward Structure</p>
+              <div className="grid grid-cols-4 gap-2 text-xs">
+                <div className="text-center p-2">
+                  <div className="font-bold text-blue-600 dark:text-blue-400">1st</div>
+                  <div className="text-blue-700 dark:text-blue-300">0.01</div>
+                </div>
+                <div className="text-center p-2">
+                  <div className="font-bold text-blue-600 dark:text-blue-400">2nd</div>
+                  <div className="text-blue-700 dark:text-blue-300">0.02</div>
+                </div>
+                <div className="text-center p-2">
+                  <div className="font-bold text-blue-600 dark:text-blue-400">3rd</div>
+                  <div className="text-blue-700 dark:text-blue-300">0.05</div>
+                </div>
+                <div className="text-center p-2">
+                  <div className="font-bold text-blue-600 dark:text-blue-400">4th+</div>
+                  <span className="material-symbols-outlined text-base leading-none text-blue-700 dark:text-blue-300">card_giftcard</span>
+                </div>
               </div>
-              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-                You get {config?.rewards?.referralReferredCoins ?? 20} coins. Your friend gets {config?.rewards?.referralReferrerCoins ?? 50} coins.
+              <p className="text-xs text-blue-600 dark:text-blue-300 mt-2 flex items-center gap-1.5">
+                <TonIcon className="w-4 h-4 text-amber-500" />
+                Your friend gets up to 0.04 TON and you get 0.01 to 0.05 TON.
               </p>
+              
+            </div>
+            <div className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+              Share your referral link and invite friends to earn TON rewards.
             </div>
           </div>
         </div>

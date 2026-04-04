@@ -115,6 +115,8 @@ JWT_SECRET=any-random-string-here-32-chars-min
 TELEGRAM_BOT_TOKEN=your-bot-token-from-botfather
 PORT=5000
 CORS_ORIGIN=http://localhost:5173
+REFERRAL_REFERRED_TON_MIN=0.01
+REFERRAL_REFERRED_TON_MAX=0.04
 ```
 
 ### Frontend (.env.local)

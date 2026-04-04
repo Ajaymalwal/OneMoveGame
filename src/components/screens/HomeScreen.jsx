@@ -1,6 +1,6 @@
 import React from 'react'
 
-const HomeScreen = ({ onPlayClick, onDailyPuzzleClick, onTicketShopClick, ticketShopCost = 100 }) => {
+const HomeScreen = ({ onPlayClick, onDailyPuzzleClick, onStoreClick }) => {
   return (
     <div className="relative flex h-full min-h-screen w-full flex-col max-w-md mx-auto overflow-hidden bg-background-light dark:bg-background-dark">
     <div className="relative flex h-[100vh] w-full flex-col max-w-md mx-auto overflow-hidden bg-background-light dark:bg-background-dark pb-20">
@@ -37,16 +37,22 @@ const HomeScreen = ({ onPlayClick, onDailyPuzzleClick, onTicketShopClick, ticket
           </button>
 
           <button
-            onClick={onTicketShopClick}
-            className="w-full h-14 rounded-2xl bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-base font-bold tracking-wide transition-colors duration-200 flex items-center justify-center gap-2 border border-blue-200 dark:border-blue-700/40"
+            onClick={onStoreClick}
+            className="w-full h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 text-base font-bold tracking-wide transition-colors duration-200 flex items-center justify-center gap-2 border border-emerald-200 dark:border-emerald-700/40"
           >
-            <span className="material-symbols-outlined text-[24px]">confirmation_number</span>
-            <span>Ticket Shop • {ticketShopCost} Coins</span>
+            <span className="material-symbols-outlined text-[24px]">storefront</span>
+            <span>Store • Multi-currency</span>
           </button>
         </div>
       </div>
-
-        <p className="text-gray-400 dark:text-gray-600 text-sm font-medium">v1.0</p>
+        <div className="pb-3 text-center">
+          <p className="text-gray-400 dark:text-gray-600 text-sm font-medium">v1.0</p>
+          <div className="mt-1 text-xs text-gray-500 dark:text-gray-500 flex items-center justify-center gap-3">
+            <a href="/privacy.html" className="hover:text-gray-700 dark:hover:text-gray-300 underline underline-offset-2">Privacy</a>
+            <span aria-hidden="true">•</span>
+            <a href="/terms.html" className="hover:text-gray-700 dark:hover:text-gray-300 underline underline-offset-2">Terms</a>
+          </div>
+        </div>
       </div>
     </div>
   )

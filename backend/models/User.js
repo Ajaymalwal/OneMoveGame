@@ -82,6 +82,34 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  joinBonusGrantedAt: {
+    type: Date,
+    default: null
+  },
+  firstGameTonBonusGrantedAt: {
+    type: Date,
+    default: null
+  },
+  firstGameFirstHourBonusGrantedAt: {
+    type: Date,
+    default: null
+  },
+  existingUserWinBonusCampaignAt: {
+    type: Date,
+    default: null
+  },
+  existingUserWinBonusEligibleUntil: {
+    type: Date,
+    default: null
+  },
+  existingUserWinBonusAmountTon: {
+    type: Number,
+    default: null
+  },
+  existingUserWinBonusAwardedAt: {
+    type: Date,
+    default: null
+  },
   completedLevels: [{
     type: Number
   }],
@@ -112,6 +140,12 @@ const userSchema = new mongoose.Schema({
     bestStreak: { type: Number, default: 0 },
     lastSolvedDate: Date
   },
+  dailyActiveStats: {
+    streakDay: { type: Number, default: 0 },
+    maxStreakDay: { type: Number, default: 0 },
+    lastClaimDate: { type: String, default: null },
+    lastWinDate: { type: String, default: null }
+  },
   
   // Tasks Tracking
   completedTasks: [{
@@ -132,6 +166,20 @@ const userSchema = new mongoose.Schema({
     lastPurchaseDate: { type: String, default: null }
   },
 
+  economyStats: {
+    lastResetDate: { type: String, default: null },
+    retryPaidCount: { type: Number, default: 0 },
+    solutionPaidCount: { type: Number, default: 0 },
+    hintPaidCount: { type: Number, default: 0 },
+    boostsBoughtCount: { type: Number, default: 0 }
+  },
+
+  activeBoost: {
+    id: { type: String, default: null },
+    multiplier: { type: Number, default: 1 },
+    expiresAt: { type: Date, default: null }
+  },
+
   // Referral System
   referralCode: {
     type: String,
@@ -144,11 +192,16 @@ const userSchema = new mongoose.Schema({
   },
   referrals: [{
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    referredAt: { type: Date, default: Date.now }
+    referredAt: { type: Date, default: Date.now },
+    firstLevelCompletedAt: { type: Date, default: null },
+    tonReward: { type: Number, default: 0 },
+    tonRewardClaimedAt: { type: Date, default: null }
   }],
   referralStats: {
     totalReferrals: { type: Number, default: 0 },
-    totalRewards: { type: Number, default: 0 }
+    totalRewards: { type: Number, default: 0 },
+    totalTonEarned: { type: Number, default: 0 },
+    tonPending: { type: Number, default: 0 }
   },
   
   // Profile Settings

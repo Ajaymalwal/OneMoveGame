@@ -1,6 +1,7 @@
 import TelegramBot from 'node-telegram-bot-api';
 import User from '../models/User.js';
 import TonPayout from '../models/TonPayout.js';
+import StarsTopup from '../models/StarsTopup.js';
 import pino from 'pino';
 import {
   isToncenterConfigured,
@@ -25,6 +26,14 @@ const getTonPayoutMode = () => process.env.TON_PAYOUT_MODE || 'manual';
 const getTonPayoutMaxAttempts = () => {
   const value = Number.parseInt(process.env.TON_PAYOUT_MAX_ATTEMPTS || '5', 10);
   return Number.isFinite(value) ? value : 5;
+};
+const getExistingUserWinBonusTon = () => {
+  const value = Number(process.env.EXISTING_USER_WIN_BONUS_TON || 0.05);
+  return Number.isFinite(value) ? Math.max(0, value) : 0.05;
+};
+const getExistingUserWinBonusWindowHours = () => {
+  const value = Number.parseInt(process.env.EXISTING_USER_WIN_BONUS_WINDOW_HOURS || '24', 10);
+  return Number.isFinite(value) ? Math.max(1, value) : 24;
 };
 
 const getBroadcastTimeZone = () => process.env.TELEGRAM_BROADCAST_TIMEZONE || 'Asia/Kolkata';
@@ -106,12 +115,177 @@ const shouldSendAlert = (key) => {
   return true;
 };
 
+const toFiniteNumber = (value, fallback = null) => {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+};
+
+const isTreasuryInsufficientError = (error) => {
+  const text = [
+    error?.message,
+    error?.response?.statusText,
+    error?.response?.data?.error,
+    error?.response?.data?.description
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  return text.includes('not enough') || text.includes('insufficient') || text.includes('low balance');
+};
+
+const broadcastToUsers = async (message) => {
+  const users = await User.find({
+    telegramChatId: { $exists: true, $ne: null }
+  }).select('telegramChatId');
+
+  let sent = 0;
+  let failed = 0;
+
+  for (const user of users) {
+    try {
+      await bot.sendMessage(user.telegramChatId, message);
+      sent++;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    } catch (error) {
+      failed++;
+      logger.warn({
+        telegramChatId: user.telegramChatId,
+        err: error.message
+      }, 'Failed to send broadcast message to user');
+
+      if (error.response?.statusCode === 403) {
+        user.telegramChatId = null;
+        await user.save();
+      }
+    }
+  }
+
+  return { sent, failed, totalUsers: users.length };
+};
+
 /**
  * Check if user is admin
  */
 const isAdmin = (telegramId) => {
   const adminIds = (process.env.TELEGRAM_ADMIN_IDS || '').split(',').map(id => id.trim());
   return adminIds.includes(String(telegramId));
+};
+
+const getStarsProviderToken = () => process.env.TELEGRAM_STARS_PROVIDER_TOKEN || '';
+
+const processSuccessfulStarsPayment = async (msg) => {
+  const payment = msg?.successful_payment;
+  if (!payment) return;
+
+  const payload = String(payment.invoice_payload || '');
+  if (!payload) {
+    logger.warn({ payment }, 'Telegram successful payment missing invoice payload');
+    return;
+  }
+
+  try {
+    const pendingTopup = await StarsTopup.findOne({ payload });
+    if (!pendingTopup) {
+      logger.warn({ payload }, 'No matching stars topup found for successful payment');
+      return;
+    }
+
+    if (pendingTopup.status === 'paid') {
+      logger.info({ payload, userId: pendingTopup.userId.toString() }, 'Stars topup already processed');
+      return;
+    }
+
+    if (payment.currency !== 'XTR') {
+      pendingTopup.status = 'failed';
+      pendingTopup.error = `unexpected_currency:${payment.currency}`;
+      await pendingTopup.save();
+      logger.warn({ payload, currency: payment.currency }, 'Ignoring non-XTR successful payment');
+      return;
+    }
+
+    const charged = Number.parseInt(payment.total_amount, 10);
+    if (!Number.isFinite(charged) || charged < pendingTopup.totalAmount) {
+      pendingTopup.status = 'failed';
+      pendingTopup.error = `amount_mismatch:${payment.total_amount}`;
+      await pendingTopup.save();
+      logger.warn({ payload, charged, expected: pendingTopup.totalAmount }, 'Ignoring underpaid stars topup');
+      return;
+    }
+
+    const updatedTopup = await StarsTopup.findOneAndUpdate(
+      { _id: pendingTopup._id, status: { $ne: 'paid' } },
+      {
+        $set: {
+          status: 'paid',
+          telegramPaymentChargeId: payment.telegram_payment_charge_id || null,
+          providerPaymentChargeId: payment.provider_payment_charge_id || null,
+          paidAt: new Date(),
+          error: null
+        }
+      },
+      { new: true }
+    );
+
+    if (!updatedTopup) {
+      logger.info({ payload }, 'Stars topup was already paid by another update handler');
+      return;
+    }
+
+    const user = await User.findById(updatedTopup.userId);
+    if (!user) {
+      logger.warn({ payload, userId: updatedTopup.userId.toString() }, 'Stars payment user not found');
+      return;
+    }
+
+    user.stars = (user.stars || 0) + updatedTopup.starsAmount;
+    await user.save();
+
+    logger.info({
+      payload,
+      userId: user._id.toString(),
+      starsCredited: updatedTopup.starsAmount,
+      totalStars: user.stars
+    }, 'Credited stars after Telegram payment confirmation');
+  } catch (error) {
+    logger.error({ err: sanitizeError(error), payload }, 'Failed to process Telegram stars payment');
+  }
+};
+
+export const createStarsInvoiceLink = async ({ title, description, payload, amountStars }) => {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token || token === 'test-bot-token') {
+    throw new Error('telegram_bot_not_configured');
+  }
+
+  if (!payload) {
+    throw new Error('missing_invoice_payload');
+  }
+
+  const totalAmount = Number.parseInt(String(amountStars), 10);
+  if (!Number.isFinite(totalAmount) || totalAmount < 1) {
+    throw new Error('invalid_stars_amount');
+  }
+
+  const response = await fetch(`https://api.telegram.org/bot${token}/createInvoiceLink`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title,
+      description,
+      payload,
+      provider_token: getStarsProviderToken(),
+      currency: 'XTR',
+      prices: [{ label: title, amount: totalAmount }]
+    })
+  });
+
+  const data = await response.json();
+  if (!data?.ok || !data?.result) {
+    throw new Error(data?.description || 'telegram_create_invoice_failed');
+  }
+
+  return data.result;
 };
 
 /**
@@ -153,6 +327,34 @@ const processSinglePayout = async (payout) => {
       return { success: false, status: 'manual', error: payout.lastError };
     }
 
+    const precheck = await getTreasuryPrecheck();
+    const treasuryBalanceTon = toFiniteNumber(precheck?.balanceTon, null);
+    if (
+      precheck?.ready &&
+      treasuryBalanceTon !== null &&
+      treasuryBalanceTon < payout.netAmount
+    ) {
+      payout.status = 'pending';
+      payout.lastError = 'insufficient_treasury_balance';
+      payout.providerResponse = {
+        reason: 'insufficient_treasury_balance',
+        balanceTon: precheck.balanceTon,
+        requiredTon: payout.netAmount
+      };
+      await payout.save();
+
+      await sendAdminAlert(
+        `⚠️ Treasury balance is low for TON payout.\n` +
+        `Payout ID: ${payout._id}\n` +
+        `Required: ${payout.netAmount} TON\n` +
+        `Available: ${precheck.balanceTon || '0'} TON\n` +
+        `This payout remains pending.`,
+        'treasury_insufficient_balance'
+      );
+
+      return { success: false, status: 'pending', error: payout.lastError };
+    }
+
     const response = await sendTonTransfer({
       toAddress: payout.walletAddress,
       amountTon: payout.netAmount
@@ -192,8 +394,27 @@ const processSinglePayout = async (payout) => {
       return { success: false, status: 'manual', error: payout.lastError };
     }
 
-    payout.status = 'failed';
+    if (isTreasuryInsufficientError(error)) {
+      payout.status = 'pending';
+      payout.lastError = `insufficient_treasury_balance: ${error.message}`;
+      payout.providerResponse = { error: error.message };
+      await payout.save();
+
+      await sendAdminAlert(
+        `⚠️ Treasury balance may be insufficient while processing payout.\n` +
+        `Payout ID: ${payout._id}\n` +
+        `Amount: ${payout.netAmount} TON\n` +
+        `Error: ${error.message}\n` +
+        `This payout remains pending.`,
+        'treasury_insufficient_balance_error'
+      );
+
+      return { success: false, status: 'pending', error: payout.lastError };
+    }
+
+    payout.status = 'pending';
     payout.lastError = error.message;
+    payout.providerResponse = { error: error.message };
     await payout.save();
     logger.error({
       err: sanitizeError(error),
@@ -203,8 +424,8 @@ const processSinglePayout = async (payout) => {
       amountTon: payout.netAmount,
       message: error.message,
       stack: error.stack
-    }, 'Payout processing failed in bot');
-    return { success: false, status: 'failed', error: error.message };
+    }, 'Payout processing failed in bot; payout moved back to pending');
+    return { success: false, status: 'pending', error: error.message };
   }
 };
 
@@ -223,6 +444,20 @@ export const initTelegramBot = () => {
     const webhookUrl = getWebhookUrl();
     const useWebhook = Boolean(webhookUrl);
     bot = new TelegramBot(token, { polling: !useWebhook });
+
+    bot.on('pre_checkout_query', async (query) => {
+      try {
+        await bot.answerPreCheckoutQuery(query.id, true);
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), queryId: query.id }, 'Failed to answer pre_checkout_query');
+      }
+    });
+
+    bot.on('message', async (msg) => {
+      if (msg?.successful_payment) {
+        await processSuccessfulStarsPayment(msg);
+      }
+    });
     
     // Handle /start command and first-time users
     bot.onText(/\/start(.*)/, async (msg, match) => {
@@ -333,8 +568,8 @@ export const initTelegramBot = () => {
         await bot.sendMessage(chatId, `⏳ Processing up to ${limit} payouts...`);
 
         const pending = await TonPayout.find({
-          status: { $in: ['pending', 'failed'] },
-          attempts: { $lt: 5 }
+          status: { $in: ['pending', 'failed', 'manual'] },
+          attempts: { $lt: getTonPayoutMaxAttempts() }
         })
           .sort({ createdAt: 1 })
           .limit(limit);
@@ -347,25 +582,76 @@ export const initTelegramBot = () => {
         let processed = 0;
         let manual = 0;
         let failed = 0;
+        let stillPending = 0;
 
         for (const payout of pending) {
           const result = await processSinglePayout(payout);
           processed++;
           if (result.status === 'manual') manual++;
           if (result.status === 'failed') failed++;
+          if (result.status === 'pending') stillPending++;
         }
 
         const message = 
           `✅ *Processing Complete*\n\n` +
           `Processed: ${processed}\n` +
           `Manual review: ${manual}\n` +
-          `Failed: ${failed}\n\n` +
+          `Failed: ${failed}\n` +
+          `Still pending: ${stillPending}\n\n` +
           `Use /payouts to view updated status`;
 
         await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
         logger.info({ telegramId, processed, manual, failed }, 'Admin processed payouts');
       } catch (error) {
         logger.error({ err: sanitizeError(error), chatId }, 'Error in /process command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
+    // Admin: /requeue command (move failed/manual payouts back to pending)
+    bot.onText(/\/requeue(?:\s+(failed|manual|all))?(?:\s+(\d+))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const targetStatus = match[1] || 'failed';
+      const limit = parseInt(match[2], 10) || 50;
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        const query = targetStatus === 'all'
+          ? { status: { $in: ['failed', 'manual'] } }
+          : { status: targetStatus };
+
+        const payouts = await TonPayout.find(query)
+          .sort({ createdAt: 1 })
+          .limit(limit);
+
+        if (!payouts.length) {
+          await bot.sendMessage(chatId, `ℹ️ No ${targetStatus} payouts found to requeue.`);
+          return;
+        }
+
+        for (const payout of payouts) {
+          payout.status = 'pending';
+          payout.lastError = null;
+          payout.providerResponse = null;
+          payout.attempts = 0;
+          await payout.save();
+        }
+
+        await bot.sendMessage(
+          chatId,
+          `✅ Requeued ${payouts.length} payout(s) to pending.\n` +
+          `Filter: ${targetStatus}\n` +
+          `Use /process to retry them.`
+        );
+
+        logger.info({ telegramId, targetStatus, limit, requeued: payouts.length }, 'Admin requeued payouts');
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /requeue command');
         await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
       }
     });
@@ -439,13 +725,125 @@ export const initTelegramBot = () => {
           `Commands:\n` +
           `/payouts [status] - View payouts\n` +
           `/process [limit] - Process payouts\n` +
+          `/requeue [failed|manual|all] [limit] - Move payouts to pending\n` +
+          `/bonuswin [message] - Start 24h +0.05 TON win campaign for existing users\n` +
           `/precheck - Check payout readiness\n` +
-          `/stats - View stats`;
+          `/stats - View stats\n` +
+          `/brodcast <message> - Broadcast to all users`;
 
         await bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
         logger.info({ telegramId }, 'Admin viewed stats');
       } catch (error) {
         logger.error({ err: sanitizeError(error), chatId }, 'Error in /stats command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
+    // Admin: /brodcast and /broadcast command
+    bot.onText(/\/(?:brodcast|broadcast)(?:\s+([\s\S]+))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const broadcastMessage = (match[1] || '').trim();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      if (!broadcastMessage) {
+        await bot.sendMessage(chatId, 'Usage: /brodcast <message>');
+        return;
+      }
+
+      try {
+        await bot.sendMessage(chatId, '📣 Starting broadcast...');
+
+        const result = await broadcastToUsers(broadcastMessage);
+
+        await bot.sendMessage(
+          chatId,
+          `✅ *Broadcast Complete*\n\n` +
+          `Total users: ${result.totalUsers}\n` +
+          `Sent: ${result.sent}\n` +
+          `Failed: ${result.failed}`,
+          { parse_mode: 'Markdown' }
+        );
+
+        logger.info({
+          telegramId,
+          totalUsers: result.totalUsers,
+          sent: result.sent,
+          failed: result.failed
+        }, 'Admin broadcast completed');
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /brodcast command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
+    // Admin: /bonuswin command
+    bot.onText(/\/bonuswin(?:\s+([\s\S]+))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const customMessage = (match[1] || '').trim();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        const bonusTon = getExistingUserWinBonusTon();
+        const windowHours = getExistingUserWinBonusWindowHours();
+        const now = new Date();
+        const eligibleUntil = new Date(now.getTime() + windowHours * 60 * 60 * 1000);
+
+        const broadcastMessage = customMessage || (
+          `🎁 Special win bonus is live!\n\n` +
+          `Win at least 1 game within the next ${windowHours} hours and earn +${bonusTon} TON.\n\n` +
+          `Play now and claim your reward! 🚀`
+        );
+
+        await bot.sendMessage(chatId, `⏳ Starting ${windowHours}h win-bonus campaign and broadcasting...`);
+
+        const [campaignResult, broadcastResult] = await Promise.all([
+          User.updateMany(
+            {},
+            {
+              $set: {
+                existingUserWinBonusCampaignAt: now,
+                existingUserWinBonusEligibleUntil: eligibleUntil,
+                existingUserWinBonusAmountTon: bonusTon,
+                existingUserWinBonusAwardedAt: null
+              }
+            }
+          ),
+          broadcastToUsers(broadcastMessage)
+        ]);
+
+        await bot.sendMessage(
+          chatId,
+          `✅ *Win Bonus Campaign Started*\n\n` +
+          `Bonus: +${bonusTon} TON\n` +
+          `Window: ${windowHours} hours\n` +
+          `Eligible users set: ${campaignResult.modifiedCount}\n` +
+          `Broadcast sent: ${broadcastResult.sent}\n` +
+          `Broadcast failed: ${broadcastResult.failed}\n` +
+          `Ends at (UTC): ${eligibleUntil.toISOString()}`,
+          { parse_mode: 'Markdown' }
+        );
+
+        logger.info({
+          telegramId,
+          bonusTon,
+          windowHours,
+          campaignUsers: campaignResult.modifiedCount,
+          broadcastSent: broadcastResult.sent,
+          broadcastFailed: broadcastResult.failed,
+          eligibleUntil
+        }, 'Admin started existing-user win bonus campaign');
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /bonuswin command');
         await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
       }
     });
@@ -535,14 +933,7 @@ export const sendDailyBroadcast = async () => {
   }
 
   try {
-    const users = await User.find({ 
-      telegramChatId: { $exists: true, $ne: null } 
-    }).select('telegramChatId telegramFirstName');
-
-    logger.info({ totalUsers: users.length }, 'Starting daily broadcast');
-
-    let sent = 0;
-    let failed = 0;
+    logger.info('Starting daily broadcast');
     const message = 
       `Good morning! ☀️\n\n` +
       `Time to solve today's puzzle challenge! 🎮\n\n` +
@@ -551,26 +942,7 @@ export const sendDailyBroadcast = async () => {
       `💰 Complete tasks for bonus coins\n\n` +
       `Open One Move Game now and keep your streak alive! 🚀`;
 
-    for (const user of users) {
-      try {
-        await bot.sendMessage(user.telegramChatId, message);
-        sent++;
-        // Rate limiting: wait 50ms between messages
-        await new Promise(resolve => setTimeout(resolve, 50));
-      } catch (error) {
-        failed++;
-        logger.warn({ 
-          telegramChatId: user.telegramChatId, 
-          err: error.message 
-        }, 'Failed to send message to user');
-        
-        // If user blocked the bot, clear their chat ID
-        if (error.response?.statusCode === 403) {
-          user.telegramChatId = null;
-          await user.save();
-        }
-      }
-    }
+    const { sent, failed } = await broadcastToUsers(message);
 
     logger.info({ sent, failed }, 'Daily broadcast completed');
     return { sent, failed };

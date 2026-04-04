@@ -1,5 +1,33 @@
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import User from '../models/User.js';
+
+const getInitDataMaxAgeSeconds = () => {
+  const parsed = Number.parseInt(process.env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS || '86400', 10);
+  if (!Number.isFinite(parsed) || parsed < 60) return 86400;
+  return parsed;
+};
+
+const validateAuthDate = (authDateRaw) => {
+  const authDate = Number.parseInt(String(authDateRaw || ''), 10);
+  if (!Number.isFinite(authDate) || authDate <= 0) {
+    return { ok: false, error: 'Invalid auth_date in init data' };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const maxAge = getInitDataMaxAgeSeconds();
+  const maxFutureSkewSeconds = 30;
+
+  if (authDate > now + maxFutureSkewSeconds) {
+    return { ok: false, error: 'auth_date is in the future' };
+  }
+
+  if (now - authDate > maxAge) {
+    return { ok: false, error: 'init data is expired' };
+  }
+
+  return { ok: true, error: null };
+};
 
 /**
  * Protect routes - require authentication
@@ -89,8 +117,18 @@ export const verifyTelegramData = async (initData) => {
   try {
     const urlParams = new URLSearchParams(initData);
     const hash = urlParams.get('hash');
+    const authDate = urlParams.get('auth_date');
     
     if (!hash) {
+      return { isValid: false, data: null };
+    }
+
+    if (!/^[a-f0-9]{64}$/i.test(hash)) {
+      return { isValid: false, data: null };
+    }
+
+    const authDateCheck = validateAuthDate(authDate);
+    if (!authDateCheck.ok) {
       return { isValid: false, data: null };
     }
 
@@ -104,7 +142,6 @@ export const verifyTelegramData = async (initData) => {
     const dataCheckString = dataCheckArr.sort().join('\n');
 
     // Verify HMAC
-    const crypto = await import('crypto');
     const secretKey = crypto
       .createHmac('sha256', 'WebAppData')
       .update(process.env.TELEGRAM_BOT_TOKEN || 'test-bot-token')
@@ -113,7 +150,9 @@ export const verifyTelegramData = async (initData) => {
     const hashBuffer = Buffer.from(hash, 'hex');
     const computed = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest();
 
-    const isValid = Buffer.compare(hashBuffer, computed) === 0;
+    const isValid =
+      hashBuffer.length === computed.length &&
+      crypto.timingSafeEqual(hashBuffer, computed);
 
     if (isValid) {
       const user = JSON.parse(urlParams.get('user'));

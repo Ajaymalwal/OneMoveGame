@@ -168,6 +168,13 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
     }
   }
 
+  const authenticateWithTestDataAndPreviewTour = async () => {
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('devForceOnboardingPreview', '1')
+    }
+    await authenticateWithTestData()
+  }
+
   return (
     <div className="relative flex h-full min-h-screen w-full flex-col max-w-md mx-auto overflow-hidden bg-gradient-to-b from-[#0d1b14] to-[#0a0f0c] pb-20">
       {/* Header */}
@@ -270,6 +277,26 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
                       </>
                     )}
                   </button>
+
+                  <button
+                    onClick={authenticateWithTestDataAndPreviewTour}
+                    disabled={loading}
+                    className="w-full py-2 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-600 text-white font-bold rounded-lg transition-colors text-sm flex items-center justify-center gap-2"
+                  >
+                    {loading ? (
+                      <>
+                        <div className="animate-spin">
+                          <span className="material-symbols-outlined text-sm">refresh</span>
+                        </div>
+                        <span>Preparing Preview...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="material-symbols-outlined text-sm">visibility</span>
+                        <span>Test Login + Bonus Tour Preview</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
 
@@ -285,6 +312,11 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
       {/* Footer */}
       <div className="px-6 py-4 text-center">
         <p className="text-gray-500 text-xs">v1.0 • Telegram Mini App</p>
+        <div className="mt-2 text-xs text-gray-400 flex items-center justify-center gap-3">
+          <a href="/privacy.html" className="hover:text-gray-200 underline underline-offset-2">Privacy</a>
+          <span aria-hidden="true">•</span>
+          <a href="/terms.html" className="hover:text-gray-200 underline underline-offset-2">Terms</a>
+        </div>
       </div>
     </div>
   )

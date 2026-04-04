@@ -28,7 +28,7 @@ const HelpScreen = ({ onBack }) => {
     },
     {
       question: 'How do I earn tickets?'
-      , answer: 'You can earn tickets from leaderboard rewards and also buy tickets using coins from the Ticket Shop button on Home/Game.'
+      , answer: 'You can earn tickets from leaderboard rewards and also buy tickets from the Store.'
     },
     {
       question: 'How can I earn more TON?'

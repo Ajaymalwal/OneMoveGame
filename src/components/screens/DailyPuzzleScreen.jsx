@@ -18,7 +18,7 @@ import {
   checkWinCondition
 } from '../../utils/gameLogic';
 import { showInterstitialAd } from '../../services/ads';
-import { dailyPuzzleAPI } from '../../services/api';
+import { dailyPuzzleAPI, userAPI } from '../../services/api';
 
 const DAILY_PUZZLE_SCREEN_CACHE_KEY = 'dailyPuzzleScreenCacheV1';
 
@@ -76,6 +76,7 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   const [startTime, setStartTime] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
   const [isRetrying, setIsRetrying] = useState(false);
+  const [isPurchasingRetry, setIsPurchasingRetry] = useState(false);
   const [serverRetryLimit, setServerRetryLimit] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const movesLeft = moveExecuted ? 0 : 1;
@@ -358,6 +359,45 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
     }
   };
 
+  const handleRetryWithPurchase = async () => {
+    if (!puzzle || isPurchasingRetry || retriesLeft <= 0) return;
+    setIsPurchasingRetry(true);
+    try {
+      const response = await userAPI.purchaseItem('daily_retry_extra_attempt', 'coins', {
+        source: 'daily_puzzle'
+      });
+      const balances = response?.data?.balances;
+      if (balances?.coins !== undefined) {
+        onCoinsChange(balances.coins);
+      }
+
+      if (!isServerPuzzle) {
+        setRetryCount(prev => prev + 1);
+      }
+      setGrid(puzzle.grid.map(row => [...row]));
+      setMoveHistory([]);
+      setMoveExecuted(false);
+      setSelectedRow(null);
+      setSelectedCol(null);
+      setSelectedType(null);
+      setShowDirections(false);
+      setResult(null);
+      setStartTime(Date.now());
+
+      const charged = response?.data?.amountCharged;
+      const used = response?.data?.currencyUsed;
+      if (charged && used) {
+        alert(`Retry purchased: ${charged} ${used}`);
+      }
+    } catch (error) {
+      console.error('Retry purchase failed:', error);
+      const message = error?.response?.data?.message || 'Retry purchase failed';
+      alert(message);
+    } finally {
+      setIsPurchasingRetry(false);
+    }
+  };
+
   const handleUndo = () => {
     if (moveHistory.length === 0) return;
 
@@ -416,6 +456,13 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
                   className="w-full max-w-sm h-12 rounded-2xl bg-primary hover:bg-[#0fd671] active:bg-[#0cb560] text-[#0d1b14] text-base font-bold transition-all duration-200"
                 >
                   {isRetrying ? 'Loading Ad...' : 'Watch Ad to Retry'}
+                </button>
+                <button
+                  onClick={handleRetryWithPurchase}
+                  disabled={isPurchasingRetry}
+                  className="mt-3 w-full max-w-sm h-12 rounded-2xl bg-blue-100 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-700/40 text-blue-700 dark:text-blue-300 text-base font-semibold"
+                >
+                  {isPurchasingRetry ? 'Purchasing...' : 'Retry with Coins / Stars / TON'}
                 </button>
                 <button
                   onClick={handleEndPuzzle}

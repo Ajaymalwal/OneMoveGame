@@ -18,6 +18,10 @@ const getNumber = (value, fallback) => {
 
 const NORMAL_WIN_REWARD = getNumber(process.env.REWARD_GAME_WIN, 12);
 const HINT_PENALTY = getNumber(process.env.REWARD_HINT_PENALTY, 5);
+const FIRST_GAME_BONUS_TON = Number(process.env.FIRST_GAME_BONUS_TON || 0.02);
+const FIRST_GAME_WITHIN_HOUR_BONUS_TON = Number(process.env.FIRST_GAME_WITHIN_HOUR_BONUS_TON || 0.01);
+const FIRST_GAME_WITHIN_HOUR_WINDOW_MS = 60 * 60 * 1000;
+const EXISTING_USER_WIN_BONUS_DEFAULT_TON = Number(process.env.EXISTING_USER_WIN_BONUS_TON || 0.05);
 
 const getTodayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
@@ -153,19 +157,140 @@ router.post('/submit-move', protect, async (req, res) => {
     // Get the user
     const user = await User.findById(req.user._id);
     let coinsDelta = isWin ? NORMAL_WIN_REWARD : 0;
+    const tonBonuses = {
+      firstGameTonBonus: 0,
+      firstGameWithinHourTonBonus: 0,
+      existingUserWinCampaignTonBonus: 0,
+      totalTonBonus: 0
+    };
+
+    const wasFirstGamePlay = (user.totalGamesPlayed || 0) === 0;
     if (isWin && hintUsed && !solutionAdViewed) {
       coinsDelta = Math.max(0, coinsDelta - HINT_PENALTY);
     }
 
     user.coins += coinsDelta;
+
+    if (wasFirstGamePlay) {
+      if (!user.firstGameTonBonusGrantedAt) {
+        const firstBonus = Math.max(0, FIRST_GAME_BONUS_TON);
+        if (firstBonus > 0) {
+          user.tonBalance = (user.tonBalance || 0) + firstBonus;
+          user.firstGameTonBonusGrantedAt = new Date();
+          tonBonuses.firstGameTonBonus = firstBonus;
+          tonBonuses.totalTonBonus += firstBonus;
+        }
+      }
+
+      const createdAtTs = user.createdAt ? new Date(user.createdAt).getTime() : 0;
+      const isWithinFirstHour = createdAtTs > 0 && (Date.now() - createdAtTs) <= FIRST_GAME_WITHIN_HOUR_WINDOW_MS;
+      if (isWithinFirstHour && !user.firstGameFirstHourBonusGrantedAt) {
+        const withinHourBonus = Math.max(0, FIRST_GAME_WITHIN_HOUR_BONUS_TON);
+        if (withinHourBonus > 0) {
+          user.tonBalance = (user.tonBalance || 0) + withinHourBonus;
+          user.firstGameFirstHourBonusGrantedAt = new Date();
+          tonBonuses.firstGameWithinHourTonBonus = withinHourBonus;
+          tonBonuses.totalTonBonus += withinHourBonus;
+        }
+      }
+    }
+
+    if (isWin) {
+      const todayKey = getTodayKey();
+      if (!user.dailyActiveStats) {
+        user.dailyActiveStats = {
+          streakDay: 0,
+          maxStreakDay: 0,
+          lastClaimDate: null,
+          lastWinDate: todayKey
+        };
+      } else {
+        user.dailyActiveStats.lastWinDate = todayKey;
+      }
+
+      const now = Date.now();
+      const campaignAtTs = user.existingUserWinBonusCampaignAt
+        ? new Date(user.existingUserWinBonusCampaignAt).getTime()
+        : 0;
+      const eligibleUntilTs = user.existingUserWinBonusEligibleUntil
+        ? new Date(user.existingUserWinBonusEligibleUntil).getTime()
+        : 0;
+      const alreadyAwarded = Boolean(user.existingUserWinBonusAwardedAt);
+      const isCampaignActive = campaignAtTs > 0 && eligibleUntilTs > 0 && now >= campaignAtTs && now <= eligibleUntilTs;
+
+      if (!alreadyAwarded && isCampaignActive) {
+        const existingUserWinBonus = Math.max(
+          0,
+          Number(user.existingUserWinBonusAmountTon ?? EXISTING_USER_WIN_BONUS_DEFAULT_TON)
+        );
+
+        if (existingUserWinBonus > 0) {
+          user.tonBalance = (user.tonBalance || 0) + existingUserWinBonus;
+          user.existingUserWinBonusAwardedAt = new Date();
+          tonBonuses.existingUserWinCampaignTonBonus = existingUserWinBonus;
+          tonBonuses.totalTonBonus += existingUserWinBonus;
+        }
+      }
+    }
+
     user.totalGamesPlayed += 1;
 
     if (isWin) {
       user.totalWins += 1;
       const level = puzzle.level;
 
-      if (!user.completedLevels.includes(level)) {
+      const isFirstTimeCompleted = !user.completedLevels.includes(level);
+      if (isFirstTimeCompleted) {
         user.completedLevels.push(level);
+
+        // Check if this is the user's first level (level 1) - trigger referral rewards
+        if (level === 1 && user.referredBy) {
+          try {
+            const referrer = await User.findById(user.referredBy);
+            if (referrer) {
+              // Find this user's referral entry
+              let userRefEntry = null;
+              let referralPosition = 0;
+
+              for (let i = 0; i < (referrer.referrals || []).length; i++) {
+                if (referrer.referrals[i].userId.toString() === user._id.toString()) {
+                  userRefEntry = referrer.referrals[i];
+                  referralPosition = i + 1;
+                  break;
+                }
+              }
+
+              if (userRefEntry && !userRefEntry.tonRewardClaimedAt) {
+                // Calculate reward based on referral position
+                const getRewardAmount = (position) => {
+                  if (position === 1) return 0.01;
+                  if (position === 2) return 0.02;
+                  if (position === 3) return 0.05;
+                  return Math.round((Math.random() * 0.02 + 0.01) * 100) / 100;
+                };
+
+                const tonReward = getRewardAmount(referralPosition);
+
+                // Award TON to referrer
+                referrer.tonBalance = (referrer.tonBalance || 0) + tonReward;
+                if (!referrer.referralStats) {
+                  referrer.referralStats = { totalReferrals: 0, totalRewards: 0, totalTonEarned: 0, tonPending: 0 };
+                }
+                referrer.referralStats.totalTonEarned = (referrer.referralStats.totalTonEarned || 0) + tonReward;
+                referrer.referralStats.tonPending = (referrer.referralStats.tonPending || 0) + tonReward;
+
+                // Update referral entry
+                userRefEntry.firstLevelCompletedAt = new Date();
+                userRefEntry.tonRewardClaimedAt = new Date();
+                userRefEntry.tonReward = tonReward;
+
+                await referrer.save();
+              }
+            }
+          } catch (err) {
+            console.warn('Referral reward check failed:', err);
+          }
+        }
       }
 
       if (level >= user.currentLevel) {
@@ -293,6 +418,8 @@ router.post('/submit-move', protect, async (req, res) => {
       won: isWin,
       coinsEarned: coinsDelta,
       newCoins: user.coins,
+      tonBonuses,
+      newTonBalance: user.tonBalance || 0,
       currentLevel: user.currentLevel,
       completedLevels: user.completedLevels,
       newAchievements

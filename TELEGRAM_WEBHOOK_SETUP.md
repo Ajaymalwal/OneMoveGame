@@ -19,7 +19,7 @@ Add these to your Render service (or `.env` file):
 
 ```env
 # Required: Your bot token from @BotFather
-TELEGRAM_BOT_TOKEN=8388661776:AAFMGZPvmfvrGbHHGt_WSuPzep2GYVEKfjY
+TELEGRAM_BOT_TOKEN=83xxxxxx:AAxxxxxxxxxxxxxxxxxxxxx
 
 # Webhook configuration (production only)
 TELEGRAM_WEBHOOK_URL=https://your-backend.onrender.com
@@ -163,7 +163,7 @@ The backend validates the secret token and processes updates via `bot.processUpd
 
 ## Production Checklist
 
-- [ ] Revoked old bot token (the one in logs)
+- [x] Revoked old bot token (the one in logs)
 - [ ] Generated new bot token
 - [ ] Set `TELEGRAM_BOT_TOKEN` in Render env vars
 - [ ] Set `TELEGRAM_WEBHOOK_URL` (e.g., `https://yourdomain.onrender.com`)
@@ -171,6 +171,25 @@ The backend validates the secret token and processes updates via `bot.processUpd
 - [ ] Deployed and verified webhook is active
 - [ ] Tested bot commands in Telegram
 - [ ] Removed webhook vars from local `.env` (use polling locally)
+
+---
+
+## App Center Launch Readiness (Added)
+
+Use this quick list when preparing Telegram App Center submission:
+
+- [ ] Set `TELEGRAM_INIT_DATA_MAX_AGE_SECONDS` in backend env (recommended: `86400`).
+- [ ] Confirm backend enforces `auth_date` freshness and timing-safe hash compare.
+- [ ] Publish Privacy Policy URL: `/privacy.html`.
+- [ ] Publish Terms of Service URL: `/terms.html`.
+- [ ] Verify Privacy/Terms links are visible inside the Mini App UI footer.
+- [ ] Verify `CORS_ORIGINS` includes your production Mini App domain.
+- [ ] Confirm webhook secret validation is enabled in production.
+
+### Suggested Submission URLs
+
+- Privacy Policy: `https://your-frontend-domain/privacy.html`
+- Terms of Service: `https://your-frontend-domain/terms.html`
 
 ---
 

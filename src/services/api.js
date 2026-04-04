@@ -78,7 +78,13 @@ export const userAPI = {
   
   // Retry skip
   skipRetryWithCoins: () => api.post('/user/retry/skip'),
-  buyTicketsWithCoins: (quantity = 1) => api.post('/user/tickets/buy', { quantity }),
+  getPurchaseQuote: (itemId) => api.get('/user/purchase-quote', { params: itemId ? { itemId } : {} }),
+  purchaseItem: (itemId, currency = 'coins', context = {}) => api.post('/user/purchase', { itemId, currency, context }),
+  getStarsTopupPackages: () => api.get('/user/stars/topup/packages'),
+  createStarsTopupInvoice: (packageId, context = {}) => api.post('/user/stars/topup/invoice', { packageId, context }),
+  getStarsTopupStatus: (payload) => api.get('/user/stars/topup/status', { params: { payload } }),
+  getAdminStarsTopups: ({ status = 'all', page = 1, limit = 50 } = {}) =>
+    api.get('/user/admin/stars-topups', { params: { status, page, limit } }),
   
   // Tasks
   getTasks: () => api.get('/user/tasks'),
@@ -88,10 +94,14 @@ export const userAPI = {
   // Ad Tasks
   claimAdTaskReward: () => api.post('/user/ad-task/reward'),
   getAdTaskStatus: () => api.get('/user/ad-task/status'),
+  getDailyActiveStatus: () => api.get('/user/daily-active/status'),
+  claimDailyActiveReward: () => api.post('/user/daily-active/claim'),
 
   // Referrals
   getReferralInfo: () => api.get('/user/referral'),
   applyReferralCode: (code) => api.post('/user/referral/apply', { code }),
+  getReferralRewards: () => api.get('/user/referral-rewards'),
+  checkReferralRewards: () => api.post('/user/check-referral-rewards'),
 
   // Achievements
   getAchievements: () => api.get('/user/achievements'),

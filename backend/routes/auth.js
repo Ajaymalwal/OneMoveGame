@@ -10,6 +10,8 @@ import {
 
 const router = express.Router();
 
+const JOIN_BONUS_TON = 0.01;
+
 const generateReferralCode = () => {
   return Math.random().toString(36).slice(2, 10).toUpperCase();
 };
@@ -73,6 +75,8 @@ router.post('/telegram', [
         ...userProfile,
         referralCode: await generateUniqueReferralCode(),
         coins: 150,
+        tonBalance: JOIN_BONUS_TON,
+        joinBonusGrantedAt: new Date(),
         completedLevels: [],
         currentLevel: 1,
         level: 1,
@@ -115,6 +119,10 @@ router.post('/telegram', [
         tonBalance: user.tonBalance || 0,
         tonPending: user.tonPending || 0,
         tonWalletAddress: user.tonWalletAddress || null,
+        joinBonus: {
+          amountTon: user.joinBonusGrantedAt ? JOIN_BONUS_TON : 0,
+          granted: Boolean(user.joinBonusGrantedAt)
+        },
         currentLevel: user.currentLevel,
         level: user.level,
         completedLevels: user.completedLevels,
@@ -183,7 +191,9 @@ router.post('/register', [
       email,
       password,
       authMethod: 'email',
-      referralCode: await generateUniqueReferralCode()
+      referralCode: await generateUniqueReferralCode(),
+      tonBalance: JOIN_BONUS_TON,
+      joinBonusGrantedAt: new Date()
     });
 
     res.status(201).json({
@@ -196,6 +206,10 @@ router.post('/register', [
       tonBalance: user.tonBalance || 0,
       tonPending: user.tonPending || 0,
       tonWalletAddress: user.tonWalletAddress || null,
+      joinBonus: {
+        amountTon: user.joinBonusGrantedAt ? JOIN_BONUS_TON : 0,
+        granted: Boolean(user.joinBonusGrantedAt)
+      },
       level: user.level,
       token: generateToken(user._id)
     });
@@ -273,7 +287,9 @@ router.post('/guest', async (req, res) => {
       username: guestId,
       email: `${guestId}@guest.local`,
       password: Math.random().toString(36).substr(2, 15),
-      referralCode: await generateUniqueReferralCode()
+      referralCode: await generateUniqueReferralCode(),
+      tonBalance: JOIN_BONUS_TON,
+      joinBonusGrantedAt: new Date()
     });
 
     res.status(201).json({
@@ -285,6 +301,10 @@ router.post('/guest', async (req, res) => {
       tonBalance: user.tonBalance || 0,
       tonPending: user.tonPending || 0,
       tonWalletAddress: user.tonWalletAddress || null,
+      joinBonus: {
+        amountTon: user.joinBonusGrantedAt ? JOIN_BONUS_TON : 0,
+        granted: Boolean(user.joinBonusGrantedAt)
+      },
       level: user.level,
       isGuest: true,
       onboardingCompleted: user.onboardingCompleted || false,

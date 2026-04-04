@@ -1,11 +1,15 @@
 import express from 'express';
+import crypto from 'crypto';
 import User from '../models/User.js';
 import GameStats from '../models/GameStats.js';
 import LeaderboardEntry from '../models/LeaderboardEntry.js';
 import Task from '../models/Task.js';
 import Achievement from '../models/Achievement.js';
 import SuspiciousLog from '../models/SuspiciousLog.js';
-import { protect, requireInternalOrAdmin } from '../middleware/auth.js';
+import EconomyTransaction from '../models/EconomyTransaction.js';
+import StarsTopup from '../models/StarsTopup.js';
+import { protect, requireAdmin, requireInternalOrAdmin } from '../middleware/auth.js';
+import { createStarsInvoiceLink } from '../services/telegramBot.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 
@@ -18,11 +22,297 @@ const getNumber = (value, fallback) => {
 
 const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
-const TICKET_SHOP_COIN_COST = Math.max(1, getNumber(process.env.TICKET_SHOP_COIN_COST, 100));
-const TICKET_SHOP_DAILY_LIMIT = Math.max(1, getNumber(process.env.TICKET_SHOP_DAILY_LIMIT, 3));
-const TICKET_SHOP_MAX_PER_REQUEST = Math.max(1, getNumber(process.env.TICKET_SHOP_MAX_PER_REQUEST, 5));
+const DAILY_ACTIVE_ODD_DAY_TON = Number(process.env.DAILY_ACTIVE_ODD_DAY_TON || 0.01);
+const DAILY_ACTIVE_EVEN_DAY_COINS = getNumber(process.env.DAILY_ACTIVE_EVEN_DAY_COINS, 50);
+const FIRST_GAME_BONUS_TON = Number(process.env.FIRST_GAME_BONUS_TON || 0.02);
+const REFERRAL_REFERRED_TON_MIN = Number(process.env.REFERRAL_REFERRED_TON_MIN || 0.01);
+const REFERRAL_REFERRED_TON_MAX = Number(process.env.REFERRAL_REFERRED_TON_MAX || 0.04);
+const ECONOMY_STARS_PER_TON = Math.max(1, getNumber(process.env.ECONOMY_STARS_PER_TON, 100));
+const ECONOMY_COINS_PER_STAR = Math.max(1, getNumber(process.env.ECONOMY_COINS_PER_STAR, 130));
+const ECONOMY_COINS_PER_TON = Math.max(1, getNumber(process.env.ECONOMY_COINS_PER_TON, 13000));
+const DEFAULT_STARS_TOPUP_PACKAGES = [
+  { id: 'stars_25', stars: 25, title: 'Stars x25', description: 'Top up 25 Telegram Stars' },
+  { id: 'stars_60', stars: 60, title: 'Stars x60', description: 'Top up 60 Telegram Stars' },
+  { id: 'stars_120', stars: 120, title: 'Stars x120', description: 'Top up 120 Telegram Stars' }
+];
+
+const parseStarsTopupPackages = () => {
+  const raw = process.env.TELEGRAM_STARS_TOPUP_PACKAGES;
+  if (!raw) return DEFAULT_STARS_TOPUP_PACKAGES;
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_STARS_TOPUP_PACKAGES;
+
+    const normalized = parsed
+      .map((entry, index) => {
+        const stars = getNumber(entry?.stars, 0);
+        if (stars < 1) return null;
+        const id = String(entry?.id || `stars_${stars}_${index + 1}`).trim();
+        if (!id) return null;
+
+        return {
+          id,
+          stars,
+          title: String(entry?.title || `Stars x${stars}`).trim(),
+          description: String(entry?.description || `Top up ${stars} Telegram Stars`).trim()
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.stars - b.stars);
+
+    return normalized.length ? normalized : DEFAULT_STARS_TOPUP_PACKAGES;
+  } catch {
+    return DEFAULT_STARS_TOPUP_PACKAGES;
+  }
+};
+
+const STARS_TOPUP_PACKAGES = parseStarsTopupPackages();
+
+const findStarsTopupPackage = (packageId) =>
+  STARS_TOPUP_PACKAGES.find((entry) => entry.id === packageId) || null;
+
+const PURCHASE_CURRENCY_ORDER = ['coins', 'stars', 'ton'];
+
+const buildPurchaseCurrencySequence = (requestedCurrency = 'coins') => {
+  const requested = PURCHASE_CURRENCY_ORDER.includes(requestedCurrency)
+    ? requestedCurrency
+    : 'coins';
+
+  const sequence = [requested];
+  for (const currency of PURCHASE_CURRENCY_ORDER) {
+    if (currency === requested) continue;
+    // Stricter spend control: never auto-fallback into stars unless user selected stars.
+    if (currency === 'stars' && requested !== 'stars') continue;
+    sequence.push(currency);
+  }
+
+  return sequence;
+};
+
+const ECONOMY_ITEMS = {
+  daily_retry_extra_attempt: {
+    id: 'daily_retry_extra_attempt',
+    category: 'daily_puzzle',
+    title: 'Daily Retry +1',
+    limits: { perDay: 6 },
+    pricing: { coins: 25, stars: 1, ton: 0.003, ads: { views: 1, enabled: true } },
+    escalation: { enabled: true, multiplierPerRepeat: 1.2, maxMultiplier: 2.5 },
+    counterKey: 'retryPaidCount',
+    grant: { consumable: 'daily_retry' }
+  },
+  main_show_solution: {
+    id: 'main_show_solution',
+    category: 'main_game',
+    title: 'Show Solution',
+    limits: { perDay: 3 },
+    pricing: { coins: 80, stars: 4, ton: 0.01, ads: { views: 2, enabled: true } },
+    escalation: { enabled: true, multiplierPerRepeat: 1.35, maxMultiplier: 3 },
+    counterKey: 'solutionPaidCount',
+    grant: { consumable: 'show_solution' }
+  },
+  main_hint_t1: {
+    id: 'main_hint_t1',
+    category: 'main_game',
+    title: 'Hint I',
+    limits: { perDay: 20 },
+    pricing: { coins: 20, stars: 1, ton: 0.002, ads: { views: 1, enabled: true } },
+    escalation: { enabled: false },
+    counterKey: 'hintPaidCount',
+    grant: { consumable: 'hint_t1' }
+  },
+  main_hint_t2: {
+    id: 'main_hint_t2',
+    category: 'main_game',
+    title: 'Hint II',
+    limits: { perDay: 20 },
+    pricing: { coins: 40, stars: 2, ton: 0.004, ads: { views: 1, enabled: true } },
+    escalation: { enabled: false },
+    counterKey: 'hintPaidCount',
+    grant: { consumable: 'hint_t2' }
+  },
+  main_hint_t3: {
+    id: 'main_hint_t3',
+    category: 'main_game',
+    title: 'Hint III',
+    limits: { perDay: 20 },
+    pricing: { coins: 70, stars: 4, ton: 0.008, ads: { views: 0, enabled: false } },
+    escalation: { enabled: false },
+    counterKey: 'hintPaidCount',
+    grant: { consumable: 'hint_t3' }
+  },
+  store_ticket_x1: {
+    id: 'store_ticket_x1',
+    category: 'store',
+    title: 'Ticket x1',
+    limits: { perDay: 20 },
+    pricing: { coins: 100, stars: 1, ton: 0.01, ads: { views: 0, enabled: false } },
+    escalation: { enabled: false },
+    counterKey: 'boostsBoughtCount',
+    grant: { tickets: 1 }
+  },
+  store_ticket_x3: {
+    id: 'store_ticket_x3',
+    category: 'store',
+    title: 'Ticket x3',
+    limits: { perDay: 20 },
+    pricing: { coins: 280, stars: 3, ton: 0.03, ads: { views: 0, enabled: false } },
+    escalation: { enabled: false },
+    counterKey: 'boostsBoughtCount',
+    grant: { tickets: 3 }
+  },
+  store_boost_2x_30m: {
+    id: 'store_boost_2x_30m',
+    category: 'store',
+    title: '2x Coins (30m)',
+    limits: { perDay: 2 },
+    pricing: { coins: 220, stars: 2, ton: 0.02, ads: { views: 0, enabled: false } },
+    escalation: { enabled: false },
+    counterKey: 'boostsBoughtCount',
+    grant: { boostMultiplier: 2, boostDurationMinutes: 30 }
+  },
+  store_boost_2x_2h: {
+    id: 'store_boost_2x_2h',
+    category: 'store',
+    title: '2x Coins (2h)',
+    limits: { perDay: 2 },
+    pricing: { coins: 600, stars: 5, ton: 0.05, ads: { views: 0, enabled: false } },
+    escalation: { enabled: false },
+    counterKey: 'boostsBoughtCount',
+    grant: { boostMultiplier: 2, boostDurationMinutes: 120 }
+  }
+};
+
+const resetDailyEconomyStats = (user) => {
+  const todayKey = getUtcDateKey();
+  if (!user.economyStats || user.economyStats.lastResetDate !== todayKey) {
+    user.economyStats = {
+      lastResetDate: todayKey,
+      retryPaidCount: 0,
+      solutionPaidCount: 0,
+      hintPaidCount: 0,
+      boostsBoughtCount: 0
+    };
+  }
+};
+
+const roundTon = (value) => Math.round(value * 1000) / 1000;
+
+const computeItemPricing = (item, count = 0) => {
+  const escalation = item.escalation || { enabled: false };
+  const multiplier = escalation.enabled
+    ? Math.min(
+      escalation.maxMultiplier || 3,
+      Math.pow(escalation.multiplierPerRepeat || 1, count)
+    )
+    : 1;
+
+  return {
+    multiplier,
+    coins: Math.max(1, Math.ceil(item.pricing.coins * multiplier)),
+    stars: Math.max(1, Math.ceil(item.pricing.stars * multiplier)),
+    ton: roundTon(Math.max(0.001, item.pricing.ton * multiplier)),
+    ads: item.pricing.ads
+  };
+};
+
+const applyPurchaseGrant = (user, item) => {
+  const granted = {
+    tickets: 0,
+    boostMultiplier: null,
+    boostDurationMinutes: null,
+    consumable: null
+  };
+
+  if (item.grant?.tickets) {
+    const qty = Math.max(1, getNumber(item.grant.tickets, 1));
+    user.tickets = (user.tickets || 0) + qty;
+    granted.tickets = qty;
+  }
+
+  if (item.grant?.boostMultiplier && item.grant?.boostDurationMinutes) {
+    const durationMinutes = Math.max(1, getNumber(item.grant.boostDurationMinutes, 30));
+    const multiplier = Number(item.grant.boostMultiplier) || 2;
+    const now = Date.now();
+    const currentExpiryTs = user.activeBoost?.expiresAt
+      ? new Date(user.activeBoost.expiresAt).getTime()
+      : 0;
+    const baseTs = currentExpiryTs > now ? currentExpiryTs : now;
+    const nextExpiry = new Date(baseTs + (durationMinutes * 60 * 1000));
+    user.activeBoost = {
+      id: item.id,
+      multiplier,
+      expiresAt: nextExpiry
+    };
+    granted.boostMultiplier = multiplier;
+    granted.boostDurationMinutes = durationMinutes;
+  }
+
+  if (item.grant?.consumable) {
+    granted.consumable = item.grant.consumable;
+  }
+
+  return granted;
+};
+
+const getReferralReferredTonReward = () => {
+  const min = Math.max(0, Math.min(REFERRAL_REFERRED_TON_MIN, REFERRAL_REFERRED_TON_MAX));
+  const max = Math.max(min, Math.max(REFERRAL_REFERRED_TON_MIN, REFERRAL_REFERRED_TON_MAX));
+  return Math.round((Math.random() * (max - min) + min) * 100) / 100;
+};
 
 const getTodayKey = (date = new Date()) => date.toISOString().slice(0, 10);
+
+const getDateDiffDays = (fromKey, toKey) => {
+  if (!fromKey || !toKey) return null;
+  const from = new Date(`${fromKey}T00:00:00.000Z`).getTime();
+  const to = new Date(`${toKey}T00:00:00.000Z`).getTime();
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+  return Math.round((to - from) / 86400000);
+};
+
+const getDailyActivePreview = (user) => {
+  const todayKey = getTodayKey();
+  const stats = user.dailyActiveStats || {
+    streakDay: 0,
+    maxStreakDay: 0,
+    lastClaimDate: null,
+    lastWinDate: null
+  };
+
+  const claimedToday = stats.lastClaimDate === todayKey;
+  const wonToday = stats.lastWinDate === todayKey;
+  const lastClaimDate = stats.lastClaimDate;
+
+  let nextDay = 1;
+  if (lastClaimDate) {
+    const diff = getDateDiffDays(lastClaimDate, todayKey);
+    if (diff === 1) {
+      nextDay = Math.max(1, (stats.streakDay || 0) + 1);
+    } else if (diff === 0) {
+      nextDay = Math.max(1, stats.streakDay || 1);
+    } else {
+      nextDay = 1;
+    }
+  }
+
+  const rewardType = nextDay % 2 === 1 ? 'ton' : 'coins';
+  const rewardAmount = rewardType === 'ton' ? DAILY_ACTIVE_ODD_DAY_TON : DAILY_ACTIVE_EVEN_DAY_COINS;
+
+  return {
+    todayKey,
+    streakDay: stats.streakDay || 0,
+    maxStreakDay: stats.maxStreakDay || 0,
+    lastClaimDate: stats.lastClaimDate || null,
+    lastWinDate: stats.lastWinDate || null,
+    wonToday,
+    claimedToday,
+    nextDay,
+    rewardType,
+    rewardAmount,
+    canClaim: wonToday && !claimedToday
+  };
+};
 
 const getMonthKey = (date = new Date()) => {
   const year = date.getUTCFullYear();
@@ -244,80 +534,321 @@ router.post('/retry/skip', protect, async (req, res) => {
 });
 
 /**
- * @route   POST /api/user/tickets/buy
- * @desc    Spend coins to buy tickets
+ * @route   GET /api/user/purchase-quote
+ * @desc    Get purchase quotes for one item or all store items
  * @access  Private
  */
-router.post('/tickets/buy', protect, async (req, res) => {
+router.get('/purchase-quote', protect, async (req, res) => {
   try {
-    const requestedQuantity = getNumber(req.body?.quantity, 1);
-    const quantity = Math.min(TICKET_SHOP_MAX_PER_REQUEST, Math.max(1, requestedQuantity));
+    const { itemId } = req.query;
     const user = await User.findById(req.user._id);
+    resetDailyEconomyStats(user);
 
-    const todayKey = getUtcDateKey();
-    const shopStats = user.ticketShopStats || {};
-    const lastPurchaseDate = shopStats.lastPurchaseDate || null;
-    const purchasedToday = lastPurchaseDate === todayKey
-      ? getNumber(shopStats.dailyPurchased, 0)
-      : 0;
+    const buildQuote = (item) => {
+      const count = getNumber(user.economyStats?.[item.counterKey], 0);
+      const pricing = computeItemPricing(item, count);
+      const usedToday = count;
+      const remainingToday = Math.max(0, (item.limits?.perDay || 0) - usedToday);
 
-    const remainingToday = Math.max(0, TICKET_SHOP_DAILY_LIMIT - purchasedToday);
-    if (remainingToday <= 0) {
-      return res.status(400).json({
-        message: 'Daily ticket shop limit reached',
-        coins: user.coins,
-        tickets: user.tickets,
-        purchasedToday,
-        dailyLimit: TICKET_SHOP_DAILY_LIMIT,
-        costPerTicket: TICKET_SHOP_COIN_COST
-      });
-    }
-
-    if (quantity > remainingToday) {
-      return res.status(400).json({
-        message: `You can buy only ${remainingToday} more ticket(s) today`,
-        coins: user.coins,
-        tickets: user.tickets,
-        purchasedToday,
-        dailyLimit: TICKET_SHOP_DAILY_LIMIT,
-        costPerTicket: TICKET_SHOP_COIN_COST,
-        remainingToday
-      });
-    }
-
-    const totalCost = quantity * TICKET_SHOP_COIN_COST;
-    if (user.coins < totalCost) {
-      return res.status(400).json({
-        message: 'Insufficient coins',
-        coins: user.coins,
-        tickets: user.tickets,
-        requiredCoins: totalCost,
-        costPerTicket: TICKET_SHOP_COIN_COST
-      });
-    }
-
-    user.coins = Math.max(0, user.coins - totalCost);
-    user.tickets = (user.tickets || 0) + quantity;
-    user.ticketShopStats = {
-      dailyPurchased: purchasedToday + quantity,
-      lastPurchaseDate: todayKey
+      return {
+        itemId: item.id,
+        title: item.title,
+        category: item.category,
+        pricing,
+        affordability: {
+          coins: (user.coins || 0) >= pricing.coins,
+          stars: (user.stars || 0) >= pricing.stars,
+          ton: (user.tonBalance || 0) >= pricing.ton
+        },
+        balances: {
+          coins: user.coins || 0,
+          stars: user.stars || 0,
+          tonBalance: user.tonBalance || 0
+        },
+        limits: {
+          perDay: item.limits?.perDay || 0,
+          usedToday,
+          remainingToday
+        }
+      };
     };
+
+    if (itemId) {
+      const item = ECONOMY_ITEMS[itemId];
+      if (!item) {
+        return res.status(404).json({ message: 'Invalid itemId' });
+      }
+      return res.json(buildQuote(item));
+    }
+
+    const quotes = Object.values(ECONOMY_ITEMS)
+      .filter((item) => item.category === 'store')
+      .map(buildQuote);
+
+    res.json({
+      exchange: {
+        starsPerTon: ECONOMY_STARS_PER_TON,
+        coinsPerStar: ECONOMY_COINS_PER_STAR,
+        coinsPerTon: ECONOMY_COINS_PER_TON
+      },
+      quotes
+    });
+  } catch (error) {
+    console.error('Purchase quote error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   GET /api/user/stars/topup/packages
+ * @desc    Get available Telegram Stars top-up packages
+ * @access  Private
+ */
+router.get('/stars/topup/packages', protect, async (req, res) => {
+  res.json({
+    currency: 'XTR',
+    packages: STARS_TOPUP_PACKAGES
+  });
+});
+
+/**
+ * @route   POST /api/user/stars/topup/invoice
+ * @desc    Create Telegram invoice link for Stars top-up
+ * @access  Private
+ */
+router.post('/stars/topup/invoice', protect, async (req, res) => {
+  try {
+    const { packageId, context = {} } = req.body || {};
+    const selectedPackage = findStarsTopupPackage(packageId);
+    if (!selectedPackage) {
+      return res.status(400).json({ message: 'Invalid stars package' });
+    }
+
+    const user = await User.findById(req.user._id).select('_id telegramId stars');
+    if (!user?.telegramId) {
+      return res.status(400).json({ message: 'Telegram account is required for Stars purchase' });
+    }
+
+    const payload = `stars_topup:${user.telegramId}:${Date.now()}:${crypto.randomUUID()}`;
+    const invoiceLink = await createStarsInvoiceLink({
+      title: selectedPackage.title,
+      description: selectedPackage.description,
+      payload,
+      amountStars: selectedPackage.stars
+    });
+
+    await StarsTopup.create({
+      userId: user._id,
+      telegramId: String(user.telegramId),
+      packageId: selectedPackage.id,
+      starsAmount: selectedPackage.stars,
+      totalAmount: selectedPackage.stars,
+      currency: 'XTR',
+      payload,
+      invoiceLink,
+      status: 'pending',
+      context: {
+        source: typeof context?.source === 'string' ? context.source : 'store',
+        itemId: typeof context?.itemId === 'string' ? context.itemId : null,
+        missingStars: Number.isFinite(Number(context?.missingStars))
+          ? Math.max(0, Number(context.missingStars))
+          : null
+      }
+    });
+
+    return res.json({
+      success: true,
+      payload,
+      package: selectedPackage,
+      currency: 'XTR',
+      invoiceLink
+    });
+  } catch (error) {
+    console.error('Create stars invoice error:', error);
+    return res.status(500).json({ message: 'Failed to create stars invoice' });
+  }
+});
+
+/**
+ * @route   GET /api/user/stars/topup/status
+ * @desc    Check status of Telegram Stars top-up invoice
+ * @access  Private
+ */
+router.get('/stars/topup/status', protect, async (req, res) => {
+  try {
+    const payload = String(req.query?.payload || '');
+    if (!payload) {
+      return res.status(400).json({ message: 'payload is required' });
+    }
+
+    const topup = await StarsTopup.findOne({
+      payload,
+      userId: req.user._id
+    }).select('packageId starsAmount totalAmount currency status payload paidAt createdAt updatedAt');
+
+    if (!topup) {
+      return res.status(404).json({ message: 'Top-up record not found' });
+    }
+
+    const user = await User.findById(req.user._id).select('stars');
+    return res.json({
+      success: true,
+      topup,
+      balances: {
+        stars: user?.stars || 0
+      }
+    });
+  } catch (error) {
+    console.error('Stars top-up status error:', error);
+    return res.status(500).json({ message: 'Failed to fetch stars top-up status' });
+  }
+});
+
+/**
+ * @route   GET /api/user/admin/stars-topups
+ * @desc    Admin read-only Stars top-up audit history
+ * @access  Private (admin only)
+ */
+router.get('/admin/stars-topups', protect, requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.query?.status || 'all');
+    const page = Math.max(1, getNumber(req.query?.page, 1));
+    const limit = Math.min(100, Math.max(1, getNumber(req.query?.limit, 50)));
+
+    const query = status === 'all'
+      ? {}
+      : { status };
+
+    const [items, total] = await Promise.all([
+      StarsTopup.find(query)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .select('telegramId packageId starsAmount totalAmount currency status createdAt updatedAt paidAt payload context error')
+        .lean(),
+      StarsTopup.countDocuments(query)
+    ]);
+
+    return res.json({
+      items,
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit))
+    });
+  } catch (error) {
+    console.error('Admin stars top-up history error:', error);
+    return res.status(500).json({ message: 'Failed to fetch stars top-up history' });
+  }
+});
+
+/**
+ * @route   POST /api/user/purchase
+ * @desc    Purchase economy item with coins/stars/ton and fallback
+ * @access  Private
+ */
+router.post('/purchase', protect, async (req, res) => {
+  try {
+    const { itemId, currency = 'coins', context = {} } = req.body || {};
+    const item = ECONOMY_ITEMS[itemId];
+
+    if (!item) {
+      return res.status(400).json({ message: 'Invalid itemId' });
+    }
+
+    const user = await User.findById(req.user._id);
+    resetDailyEconomyStats(user);
+
+    const count = getNumber(user.economyStats?.[item.counterKey], 0);
+    const perDayLimit = item.limits?.perDay || 0;
+    if (perDayLimit > 0 && count >= perDayLimit) {
+      return res.status(400).json({
+        message: 'Daily limit reached for this item',
+        adAlternativeAvailable: Boolean(item.pricing?.ads?.enabled)
+      });
+    }
+
+    const pricing = computeItemPricing(item, count);
+    const sequence = buildPurchaseCurrencySequence(currency);
+
+    let currencyUsed = null;
+    let amountCharged = 0;
+
+    for (const candidate of sequence) {
+      if (candidate === 'coins' && (user.coins || 0) >= pricing.coins) {
+        user.coins = Math.max(0, (user.coins || 0) - pricing.coins);
+        currencyUsed = 'coins';
+        amountCharged = pricing.coins;
+        break;
+      }
+      if (candidate === 'stars' && (user.stars || 0) >= pricing.stars) {
+        user.stars = Math.max(0, (user.stars || 0) - pricing.stars);
+        currencyUsed = 'stars';
+        amountCharged = pricing.stars;
+        break;
+      }
+      if (candidate === 'ton' && (user.tonBalance || 0) >= pricing.ton) {
+        user.tonBalance = roundTon(Math.max(0, (user.tonBalance || 0) - pricing.ton));
+        currencyUsed = 'ton';
+        amountCharged = pricing.ton;
+        break;
+      }
+    }
+
+    if (!currencyUsed) {
+      return res.status(400).json({
+        message: 'Insufficient balance',
+        adAlternativeAvailable: Boolean(item.pricing?.ads?.enabled)
+      });
+    }
+
+    user.economyStats[item.counterKey] = count + 1;
+    const granted = applyPurchaseGrant(user, item);
+
     await user.save();
-    await updateCoinLeaderboards(user, -totalCost);
+    if (currencyUsed === 'coins' && amountCharged > 0) {
+      await updateCoinLeaderboards(user, -amountCharged);
+    }
+
+    await EconomyTransaction.create({
+      userId: user._id,
+      itemId: item.id,
+      currencyUsed,
+      amountCharged,
+      basePricing: {
+        coins: item.pricing.coins,
+        stars: item.pricing.stars,
+        ton: item.pricing.ton
+      },
+      multiplier: pricing.multiplier,
+      context: {
+        source: typeof context?.source === 'string' ? context.source : 'store',
+        meta: context?.meta || null
+      },
+      granted
+    });
 
     res.json({
       success: true,
-      purchased: quantity,
-      totalCost,
-      costPerTicket: TICKET_SHOP_COIN_COST,
-      coins: user.coins,
-      tickets: user.tickets,
-      purchasedToday: user.ticketShopStats.dailyPurchased,
-      dailyLimit: TICKET_SHOP_DAILY_LIMIT,
-      remainingToday: Math.max(0, TICKET_SHOP_DAILY_LIMIT - user.ticketShopStats.dailyPurchased)
+      itemId: item.id,
+      currencyUsed,
+      amountCharged,
+      pricing,
+      granted,
+      balances: {
+        coins: user.coins || 0,
+        stars: user.stars || 0,
+        tonBalance: user.tonBalance || 0,
+        tickets: user.tickets || 0
+      },
+      limits: {
+        perDay: perDayLimit,
+        usedToday: user.economyStats[item.counterKey],
+        remainingToday: Math.max(0, perDayLimit - user.economyStats[item.counterKey])
+      }
     });
   } catch (error) {
-    console.error('Buy tickets error:', error);
+    console.error('Purchase error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -538,6 +1069,99 @@ router.get('/ad-task/status', protect, async (req, res) => {
     res.status(500).json({ message: 'Server error' });
   }
 });
+
+/**
+ * @route   GET /api/user/daily-active/status
+ * @desc    Get daily active reward status
+ * @access  Private
+ */
+router.get('/daily-active/status', protect, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+    const preview = getDailyActivePreview(user);
+    res.json(preview);
+  } catch (error) {
+    console.error('Daily active status error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   POST /api/user/daily-active/claim
+ * @desc    Claim daily active reward for current day (requires a win today)
+ * @access  Private
+ */
+router.post('/daily-active/claim', protect, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+    const preview = getDailyActivePreview(user);
+
+    if (!preview.wonToday) {
+      return res.status(400).json({ message: 'Win at least one game today to claim daily active reward' });
+    }
+
+    if (preview.claimedToday) {
+      return res.status(400).json({ message: 'Daily active reward already claimed today' });
+    }
+
+    if (!user.dailyActiveStats) {
+      user.dailyActiveStats = {
+        streakDay: 0,
+        maxStreakDay: 0,
+        lastClaimDate: null,
+        lastWinDate: preview.todayKey
+      };
+    }
+
+    user.dailyActiveStats.streakDay = preview.nextDay;
+    user.dailyActiveStats.lastClaimDate = preview.todayKey;
+    user.dailyActiveStats.maxStreakDay = Math.max(
+      user.dailyActiveStats.maxStreakDay || 0,
+      preview.nextDay
+    );
+
+    let creditedType = preview.rewardType;
+    let creditedAmount = preview.rewardAmount;
+
+    if (preview.nextDay === 1) {
+      creditedType = 'ton';
+      if (!user.firstGameTonBonusGrantedAt) {
+        user.tonBalance = (user.tonBalance || 0) + FIRST_GAME_BONUS_TON;
+        user.firstGameTonBonusGrantedAt = new Date();
+        creditedAmount = FIRST_GAME_BONUS_TON;
+      } else {
+        creditedAmount = 0;
+      }
+    } else if (preview.rewardType === 'ton') {
+      user.tonBalance = (user.tonBalance || 0) + DAILY_ACTIVE_ODD_DAY_TON;
+      creditedAmount = DAILY_ACTIVE_ODD_DAY_TON;
+    } else {
+      user.coins = (user.coins || 0) + DAILY_ACTIVE_EVEN_DAY_COINS;
+      creditedAmount = DAILY_ACTIVE_EVEN_DAY_COINS;
+      if (creditedAmount) {
+        await updateCoinLeaderboards(user, creditedAmount);
+      }
+    }
+
+    await user.save();
+
+    res.json({
+      success: true,
+      day: preview.nextDay,
+      rewardType: creditedType,
+      rewardAmount: creditedAmount,
+      coins: user.coins,
+      tonBalance: user.tonBalance || 0,
+      dailyActive: getDailyActivePreview(user),
+      message: creditedAmount > 0
+        ? `Daily active day ${preview.nextDay} claimed`
+        : 'Day 1 mapped to first-game bonus already credited'
+    });
+  } catch (error) {
+    console.error('Daily active claim error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
 /**
  * @route   GET /api/user/referral
  * @desc    Get referral info
@@ -556,7 +1180,9 @@ router.get('/referral', protect, async (req, res) => {
       referralCode: user.referralCode,
       referredBy: user.referredBy,
       totalReferrals: user.referralStats?.totalReferrals || 0,
-      totalRewards: user.referralStats?.totalRewards || 0
+      totalRewards: user.referralStats?.totalRewards || 0,
+      totalTonEarned: user.referralStats?.totalTonEarned || 0,
+      tonPending: user.referralStats?.tonPending || 0
     });
   } catch (error) {
     console.error('Get referral info error:', error);
@@ -591,34 +1217,33 @@ router.post('/referral/apply', protect, async (req, res) => {
       return res.status(400).json({ message: 'Cannot use your own referral code' });
     }
 
-    const referrerReward = getNumber(process.env.REWARD_REFERRER, 50);
-    const referredReward = getNumber(process.env.REWARD_REFERRED, 20);
+    const referredTonReward = getReferralReferredTonReward();
 
     user.referredBy = referrer._id;
-    user.coins += referredReward;
+    user.tonBalance = (user.tonBalance || 0) + referredTonReward;
+    user.tonPending = (user.tonPending || 0) + referredTonReward;
 
     if (!referrer.referralStats) {
-      referrer.referralStats = { totalReferrals: 0, totalRewards: 0 };
+      referrer.referralStats = { totalReferrals: 0, totalRewards: 0, totalTonEarned: 0, tonPending: 0 };
     }
 
     referrer.referralStats.totalReferrals += 1;
-    referrer.referralStats.totalRewards += referrerReward;
     referrer.referrals.push({ userId: user._id });
-    referrer.coins += referrerReward;
 
     await Promise.all([user.save(), referrer.save()]);
-    if (referredReward) {
-      await updateCoinLeaderboards(user, referredReward);
-    }
-    if (referrerReward) {
-      await updateCoinLeaderboards(referrer, referrerReward);
-    }
 
     res.json({
       success: true,
-      coins: user.coins,
-      referredReward,
-      referrerReward
+      referredTonReward,
+      tonBalance: user.tonBalance || 0,
+      tonPending: user.tonPending || 0,
+      referralReferrerTonRule: {
+        first: 0.01,
+        second: 0.02,
+        third: 0.05,
+        fourthPlusMin: 0.01,
+        fourthPlusMax: 0.03
+      }
     });
   } catch (error) {
     console.error('Apply referral error:', error);
@@ -799,6 +1424,160 @@ router.post('/complete-onboarding', protect, async (req, res) => {
     });
   } catch (error) {
     console.error('Complete onboarding error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * Calculate TON reward for referral position
+ * 1st: 0.01, 2nd: 0.02, 3rd: 0.05, 4th+: random 0.01-0.03
+ */
+const getRefferralRewardAmount = (referralPosition) => {
+  if (referralPosition === 1) return 0.01;
+  if (referralPosition === 2) return 0.02;
+  if (referralPosition === 3) return 0.05;
+  // For 4th+: random between 0.01 and 0.03
+  return Math.round((Math.random() * 0.02 + 0.01) * 100) / 100;
+};
+
+/**
+ * @route   GET /api/user/referral-rewards
+ * @desc    Get referral rewards status for all referrals
+ * @access  Private
+ */
+router.get('/referral-rewards', protect, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).populate('referrals.userId', 'telegramFirstName currentLevel completedLevels');
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const rewards = {
+      totalReferrals: user.referralStats?.totalReferrals || 0,
+      totalTonEarned: user.referralStats?.totalTonEarned || 0,
+      tonPending: user.referralStats?.tonPending || 0,
+      referrals: []
+    };
+
+    // Process each referral
+    (user.referrals || []).forEach((ref, index) => {
+      const referralNum = index + 1;
+      const hasCompletedFirstLevel = ref.firstLevelCompletedAt && ref.firstLevelCompletedAt !== null;
+      const tonReward = ref.tonReward || 0;
+      const isClaimed = ref.tonRewardClaimedAt && ref.tonRewardClaimedAt !== null;
+
+      rewards.referrals.push({
+        referralNumber: referralNum,
+        userId: ref.userId?._id || null,
+        name: ref.userId?.telegramFirstName || 'Unknown',
+        currentLevel: ref.userId?.currentLevel || 1,
+        hasCompletedFirstLevel,
+        completedAt: ref.firstLevelCompletedAt,
+        tonReward,
+        isClaimed,
+        isGiftUnlocked: referralNum > 3
+      });
+    });
+
+    res.json(rewards);
+  } catch (error) {
+    console.error('Get referral rewards error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   POST /api/user/check-referral-rewards
+ * @desc    Called after referee completes first level - awards TON to referrer
+ * @access  Private
+ */
+router.post('/check-referral-rewards', protect, async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Find who referred this user
+    if (!user.referredBy) {
+      return res.json({ 
+        success: true, 
+        referrerRewarded: false, 
+        message: 'User was not referred by anyone' 
+      });
+    }
+
+    const referrer = await User.findById(user.referredBy);
+    if (!referrer) {
+      return res.json({ 
+        success: true, 
+        referrerRewarded: false, 
+        message: 'Referrer not found' 
+      });
+    }
+
+    // Find this user's referral entry in referrer's list
+    let userRefEntry = null;
+    let referralPosition = 0;
+
+    for (let i = 0; i < (referrer.referrals || []).length; i++) {
+      if (referrer.referrals[i].userId.toString() === user._id.toString()) {
+        userRefEntry = referrer.referrals[i];
+        referralPosition = i + 1;
+        break;
+      }
+    }
+
+    if (!userRefEntry) {
+      return res.json({ 
+        success: true, 
+        referrerRewarded: false, 
+        message: 'Referral entry not found' 
+      });
+    }
+
+    // Check if already completed and reward was given
+    if (userRefEntry.firstLevelCompletedAt && userRefEntry.tonRewardClaimedAt) {
+      return res.json({ 
+        success: true, 
+        referrerRewarded: false, 
+        message: 'Reward already claimed for this referral' 
+      });
+    }
+
+    // User completed first level for the first time
+    const tonReward = getRefferralRewardAmount(referralPosition);
+
+    // Update referral entry
+    if (!userRefEntry.firstLevelCompletedAt) {
+      userRefEntry.firstLevelCompletedAt = new Date();
+    }
+    if (!userRefEntry.tonRewardClaimedAt) {
+      userRefEntry.tonRewardClaimedAt = new Date();
+      userRefEntry.tonReward = tonReward;
+    }
+
+    // Award TON to referrer
+    referrer.tonBalance = (referrer.tonBalance || 0) + tonReward;
+    if (!referrer.referralStats) {
+      referrer.referralStats = { totalReferrals: 0, totalRewards: 0, totalTonEarned: 0, tonPending: 0 };
+    }
+    referrer.referralStats.totalTonEarned = (referrer.referralStats.totalTonEarned || 0) + tonReward;
+    referrer.referralStats.tonPending = (referrer.referralStats.tonPending || 0) + tonReward;
+
+    await referrer.save();
+
+    res.json({
+      success: true,
+      referrerRewarded: true,
+      referrerName: referrer.telegramFirstName || 'Friend',
+      referralPosition,
+      tonReward,
+      message: `${referrer.telegramFirstName || 'Reference friend'} earned +${tonReward} TON!`
+    });
+  } catch (error) {
+    console.error('Check referral rewards error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });

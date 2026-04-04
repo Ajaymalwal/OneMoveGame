@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { configAPI, leaderboardAPI } from '../../services/api'
 import { getCachedUserData, getPendingDailyCoins } from '../../utils/persistence'
+import TonIcon from '../TonIcon'
 
 const LEADERBOARD_TAB_CACHE_KEY = 'leaderboardTabCacheV1'
 const LEADERBOARD_TAB_CACHE_TTL_MS = 30 * 1000
@@ -192,6 +193,27 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
     if (reward.ton) parts.push(`${reward.ton} TON`)
     if (parts.length === 0) return 'No rewards for this position'
     return `Reward: ${parts.join(' + ')}`
+  }
+
+  const RewardLabel = ({ reward }) => {
+    if (!reward) {
+      return <span>No rewards for this position</span>
+    }
+
+    return (
+      <span className="inline-flex items-center flex-wrap gap-1">
+        {reward.coins ? <span>{reward.coins} coins</span> : null}
+        {reward.coins && (reward.tickets || reward.ton) ? <span>+</span> : null}
+        {reward.tickets ? <span>{reward.tickets} tickets</span> : null}
+        {reward.tickets && reward.ton ? <span>+</span> : null}
+        {reward.ton ? (
+          <span className="inline-flex items-center gap-1">
+            <TonIcon className="w-3 h-3 text-emerald-500" />
+            {reward.ton} TON
+          </span>
+        ) : null}
+      </span>
+    )
   }
 
   const pendingDailyCoins = activeTab === 'daily' ? getPendingDailyCoins() : 0
@@ -406,7 +428,7 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                       </span>
                     </div>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                      {formatRewardLabel(getRewardForRank(player.rank, leaderboardData.length))}
+                      <RewardLabel reward={getRewardForRank(player.rank, leaderboardData.length)} />
                     </p>
                   </div>
                 </div>
@@ -468,9 +490,9 @@ const LeaderboardScreen = ({ user, refreshKey = 0 }) => {
                   </div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
                     {userRank
-                      ? formatRewardLabel(getRewardForRank(userRank.rank, leaderboardData.length))
+                      ? <RewardLabel reward={getRewardForRank(userRank.rank, leaderboardData.length)} />
                       : userGlobalPosition
-                      ? `Global position: ${formatRewardLabel(getRewardForRank(userGlobalPosition.rank, leaderboardData.length))}`
+                      ? <span className="inline-flex items-center gap-1">Global position: <RewardLabel reward={getRewardForRank(userGlobalPosition.rank, leaderboardData.length)} /></span>
                       : activeTab === 'daily' ? 'Play to earn coins' : 'Not entered yet'
                     }
                   </p>

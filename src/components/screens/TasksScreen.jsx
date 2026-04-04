@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { userAPI } from '../../services/api'
 import { showRewardedAd } from '../../services/ads'
+import { shareTextWithApps } from '../../services/telegram'
+import TonIcon from '../TonIcon'
 
 const TASKS_SCREEN_CACHE_KEY = 'tasksScreenCacheV1'
 const TASKS_SCREEN_CACHE_TTL_MS = 60 * 1000
@@ -19,12 +21,14 @@ const getCachedTasksScreen = () => {
   }
 }
 
-const setCachedTasksScreen = ({ tasks, completedCount, adTaskInfo }) => {
+const setCachedTasksScreen = ({ tasks, completedCount, adTaskInfo, dailyActiveInfo, referralRewards }) => {
   try {
     localStorage.setItem(TASKS_SCREEN_CACHE_KEY, JSON.stringify({
       tasks,
       completedCount,
       adTaskInfo,
+      dailyActiveInfo,
+      referralRewards,
       savedAt: Date.now()
     }))
   } catch (error) {
@@ -41,7 +45,11 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
   const [error, setError] = useState(null)
   const [completedCount, setCompletedCount] = useState(cached?.completedCount || 0)
   const [adTaskInfo, setAdTaskInfo] = useState(cached?.adTaskInfo || { remaining: null, dailyLimit: null })
+  const [dailyActiveInfo, setDailyActiveInfo] = useState(cached?.dailyActiveInfo || null)
+  const [referralRewards, setReferralRewards] = useState(cached?.referralRewards || null)
+  const [referralInfo, setReferralInfo] = useState(null)
   const [adTaskLoading, setAdTaskLoading] = useState(false)
+  const [dailyActiveLoading, setDailyActiveLoading] = useState(false)
 
   const adTaskReward = config?.rewards?.adTaskRewardCoins ?? 10
   const adTaskDailyLimit = config?.limits?.adTaskDailyLimit ?? 5
@@ -49,6 +57,9 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
   useEffect(() => {
     fetchTasks({ background: true })
     fetchAdStatus()
+    fetchDailyActiveStatus()
+    fetchReferralRewards()
+    fetchReferralInfo()
   }, [])
 
   useEffect(() => {
@@ -77,7 +88,9 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
       setCachedTasksScreen({
         tasks: response.data,
         completedCount: completed,
-        adTaskInfo
+        adTaskInfo,
+        dailyActiveInfo,
+        referralRewards
       })
     } catch (err) {
       console.error('Error fetching tasks:', err)
@@ -100,11 +113,93 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
         setCachedTasksScreen({
           tasks,
           completedCount,
-          adTaskInfo: nextAdTaskInfo
+          adTaskInfo: nextAdTaskInfo,
+          dailyActiveInfo,
+          referralRewards
         })
       }
     } catch (err) {
       console.warn('Error fetching ad task status:', err)
+    }
+  }
+
+  const fetchDailyActiveStatus = async () => {
+    try {
+      const response = await userAPI.getDailyActiveStatus()
+      if (response?.data) {
+        setDailyActiveInfo(response.data)
+        setCachedTasksScreen({
+          tasks,
+          completedCount,
+          adTaskInfo,
+          dailyActiveInfo: response.data,
+          referralRewards
+        })
+      }
+    } catch (err) {
+      console.warn('Error fetching daily active status:', err)
+    }
+  }
+
+  const fetchReferralRewards = async () => {
+    try {
+      const response = await userAPI.getReferralRewards()
+      if (response?.data) {
+        setReferralRewards(response.data)
+        setCachedTasksScreen({
+          tasks,
+          completedCount,
+          adTaskInfo,
+          dailyActiveInfo,
+          referralRewards: response.data
+        })
+      }
+    } catch (err) {
+      console.warn('Error fetching referral rewards:', err)
+    }
+  }
+
+  const fetchReferralInfo = async () => {
+    try {
+      const response = await userAPI.getReferralInfo()
+      if (response?.data) {
+        setReferralInfo(response.data)
+      }
+    } catch (err) {
+      console.warn('Error fetching referral info:', err)
+    }
+  }
+
+  const getReferralShareUrl = () => {
+    if (!referralInfo?.referralCode) return ''
+    const botUsernameRaw = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'onemovegamebot'
+    const botUsername = botUsernameRaw.replace('@', '')
+    return `https://t.me/${botUsername}?startapp=ref_${encodeURIComponent(referralInfo.referralCode)}`
+  }
+
+  const handleCopyReferralLink = async () => {
+    const shareUrl = getReferralShareUrl()
+    if (!shareUrl) return
+
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      alert('Referral link copied!')
+    } catch (err) {
+      console.error('Copy referral link failed:', err)
+      setError('Failed to copy referral link')
+    }
+  }
+
+  const handleShareReferral = async () => {
+    const shareUrl = getReferralShareUrl()
+    if (!shareUrl) return
+
+    const shareText = `Join One Move Game using my referral link and get started with TON rewards!`
+    try {
+      await shareTextWithApps({ text: shareText, url: shareUrl })
+    } catch (err) {
+      console.error('Share referral failed:', err)
+      setError('Sharing failed')
     }
   }
 
@@ -151,7 +246,8 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
         setCachedTasksScreen({
           tasks,
           completedCount,
-          adTaskInfo: nextAdTaskInfo
+          adTaskInfo: nextAdTaskInfo,
+          dailyActiveInfo
         })
         alert(`🎉 You earned ${response.data.rewardEarned} coins!`)
       }
@@ -212,7 +308,8 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
               setCachedTasksScreen({
                 tasks: nextTasks,
                 completedCount: nextCompletedCount,
-                adTaskInfo
+                adTaskInfo,
+                dailyActiveInfo
               })
               return nextCompletedCount
             })
@@ -231,6 +328,38 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
       console.error('Error opening task:', err)
       setError('Failed to open task')
       setClaimingTaskId(null)
+    }
+  }
+
+  const handleClaimDailyActive = async () => {
+    if (!dailyActiveInfo?.canClaim || dailyActiveLoading) return
+    setDailyActiveLoading(true)
+    setError(null)
+    try {
+      const response = await userAPI.claimDailyActiveReward()
+      if (response?.data?.success) {
+        if (typeof response.data.coins === 'number') {
+          onCoinsChange(response.data.coins)
+        }
+        if (response.data.dailyActive) {
+          setDailyActiveInfo(response.data.dailyActive)
+          setCachedTasksScreen({
+            tasks,
+            completedCount,
+            adTaskInfo,
+            dailyActiveInfo: response.data.dailyActive
+          })
+        }
+        alert(
+          response.data.rewardAmount > 0
+            ? `🎉 Day ${response.data.day} claimed: +${response.data.rewardAmount} ${response.data.rewardType === 'ton' ? 'TON' : 'coins'}`
+            : '✅ Day 1 mapped to first-game bonus already credited'
+        )
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to claim daily active reward')
+    } finally {
+      setDailyActiveLoading(false)
     }
   }
 
@@ -327,6 +456,165 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
 
       {/* Tasks List */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        {dailyActiveInfo && (
+          <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="font-bold text-zinc-900 dark:text-white text-sm">Daily Active Line</h3>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">Day {dailyActiveInfo.nextDay}</span>
+            </div>
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+              Win at least 1 game today, then click to unlock today reward.
+            </p>
+
+            <div className="grid grid-cols-7 gap-1 mb-3">
+              {Array.from({ length: 7 }).map((_, idx) => {
+                const day = idx + 1
+                const isClaimed = day <= (dailyActiveInfo.streakDay || 0)
+                const isCurrent = day === dailyActiveInfo.nextDay
+                const isLocked = day > dailyActiveInfo.nextDay
+                const isTonDay = day % 2 === 1
+
+                return (
+                  <button
+                    key={day}
+                    onClick={() => isCurrent && dailyActiveInfo.canClaim && handleClaimDailyActive()}
+                    disabled={!isCurrent || !dailyActiveInfo.canClaim || dailyActiveLoading}
+                    className={`rounded-lg border px-1 py-2 text-center ${
+                      isClaimed
+                        ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
+                        : isCurrent
+                        ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800'
+                        : 'bg-zinc-50 dark:bg-white/5 border-zinc-200 dark:border-white/10'
+                    } ${isLocked ? 'opacity-50' : ''}`}
+                  >
+                    <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">D{day}</div>
+                    {isTonDay ? (
+                      <TonIcon className="w-4 h-4 mx-auto text-amber-500" />
+                    ) : (
+                      <span className="material-symbols-outlined text-sm text-fuchsia-500">redeem</span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800 dark:text-zinc-200">
+                {dailyActiveInfo.rewardType === 'ton' ? (
+                  <TonIcon className="w-5 h-5 text-amber-500" />
+                ) : (
+                  <span className="material-symbols-outlined text-fuchsia-500">redeem</span>
+                )}
+                <span>
+                  {dailyActiveInfo.rewardType === 'ton'
+                    ? `+${dailyActiveInfo.rewardAmount} TON`
+                    : `+${dailyActiveInfo.rewardAmount} coins`}
+                </span>
+              </div>
+              <button
+                onClick={handleClaimDailyActive}
+                disabled={!dailyActiveInfo.canClaim || dailyActiveLoading}
+                className={`px-4 py-2 rounded-lg font-semibold text-sm transition-all transform ${
+                  !dailyActiveInfo.canClaim || dailyActiveLoading
+                    ? 'bg-zinc-200 dark:bg-white/10 text-zinc-400 dark:text-zinc-500 cursor-not-allowed'
+                    : 'bg-primary hover:bg-[#0fd671] active:scale-95 text-[#0d1b14]'
+                }`}
+              >
+                {dailyActiveLoading ? 'Unlocking...' : dailyActiveInfo.canClaim ? 'Unlock Today' : dailyActiveInfo.wonToday ? 'Already Claimed' : 'Win First'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Referral Rewards */}
+        {referralRewards && referralRewards.totalReferrals > 0 && (
+          <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-bold text-zinc-900 dark:text-white text-sm">Referral Rewards</h3>
+              <span className="text-xs text-amber-600 dark:text-amber-400 font-bold">
+                <TonIcon className="w-3 h-3 inline mr-1" />
+                {referralRewards.totalTonEarned.toFixed(2)} TON
+              </span>
+            </div>
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 uppercase font-semibold">Your Referral Link</p>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="flex-1 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white font-semibold text-xs break-all">
+                {getReferralShareUrl() || 'Loading...'}
+              </div>
+              <button
+                onClick={handleCopyReferralLink}
+                className="px-3 py-2 rounded-xl bg-primary text-zinc-900 font-bold"
+              >
+                Copy
+              </button>
+            </div>
+            <button
+              onClick={handleShareReferral}
+              className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 py-2 text-sm font-semibold text-primary hover:bg-primary/15 transition-colors"
+            >
+              <span className="material-symbols-outlined text-[18px]">ios_share</span>
+              Share with friends
+            </button>
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+              Earn TON when your friends complete their first level
+            </p>
+
+            <div className="grid grid-cols-3 gap-2 mb-3">
+              {referralRewards.referrals.map((ref) => {
+                const isCompleted = ref.hasCompletedFirstLevel
+                const isPending = ref.referralNumber <= 3
+                const isClaimed = ref.isClaimed
+                return (
+                  <button
+                    key={ref.referralNumber}
+                    className={`rounded-lg border px-2 py-2 text-center transition-all ${
+                      isCompleted
+                        ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
+                        : 'bg-zinc-50 dark:bg-white/5 border-zinc-200 dark:border-white/10'
+                    }`}
+                  >
+                    <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+                      Ref {ref.referralNumber}
+                    </div>
+                    {ref.isGiftUnlocked && !isPending ? (
+                      <span className="material-symbols-outlined text-base">card_giftcard</span>
+                    ) : (
+                      <div className="flex items-center justify-center">
+                        <TonIcon className="w-4 h-4 text-amber-500" />
+                      </div>
+                    )}
+                    <div className="text-[9px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                      {ref.tonReward ? `+${ref.tonReward}` : '0'}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="p-2 rounded-lg bg-zinc-100 dark:bg-white/10">
+                <p className="text-zinc-600 dark:text-zinc-400">Total Referrals</p>
+                <p className="font-bold text-zinc-900 dark:text-white">{referralRewards.totalReferrals}</p>
+              </div>
+              <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20">
+                <p className="text-amber-700 dark:text-amber-400">Pending TON</p>
+                <p className="font-bold text-amber-600 dark:text-amber-400">{referralRewards.tonPending.toFixed(2)}</p>
+              </div>
+            </div>
+            <p className="text-xs text-blue-600 dark:text-blue-300 mt-3 flex items-center gap-1.5">
+              <TonIcon className="w-4 h-4 text-amber-500" />
+              Your friend gets up to 0.04 TON and you get 0.01 to 0.05 TON.
+            </p>
+            <p className="text-xs text-blue-600 dark:text-blue-300 mt-1 flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-sm">card_giftcard</span>
+              Gift icon starts from 4th referral and above.
+            </p>
+          </div>
+        )}
+
         {/* Daily Ad Task */}
         <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
           <div className="flex items-start gap-3">

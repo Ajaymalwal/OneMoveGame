@@ -1,5 +1,32 @@
 import crypto from 'crypto';
 
+const getInitDataMaxAgeSeconds = () => {
+  const parsed = Number.parseInt(process.env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS || '86400', 10);
+  if (!Number.isFinite(parsed) || parsed < 60) return 86400;
+  return parsed;
+};
+
+const validateAuthDate = (authDateRaw) => {
+  const authDate = Number.parseInt(String(authDateRaw || ''), 10);
+  if (!Number.isFinite(authDate) || authDate <= 0) {
+    return { ok: false, error: 'Invalid auth_date in init data' };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const maxAge = getInitDataMaxAgeSeconds();
+  const maxFutureSkewSeconds = 30;
+
+  if (authDate > now + maxFutureSkewSeconds) {
+    return { ok: false, error: 'auth_date is in the future' };
+  }
+
+  if (now - authDate > maxAge) {
+    return { ok: false, error: 'init data is expired' };
+  }
+
+  return { ok: true, error: null };
+};
+
 /**
  * Generate test Telegram data for development mode
  */
@@ -57,9 +84,19 @@ export const verifyTelegramInitData = (initData) => {
   try {
     const urlParams = new URLSearchParams(initData);
     const hash = urlParams.get('hash');
+    const authDate = urlParams.get('auth_date');
 
     if (!hash) {
       return { isValid: false, user: null, error: 'No hash in init data' };
+    }
+
+    if (!/^[a-f0-9]{64}$/i.test(hash)) {
+      return { isValid: false, user: null, error: 'Invalid hash format' };
+    }
+
+    const authDateCheck = validateAuthDate(authDate);
+    if (!authDateCheck.ok) {
+      return { isValid: false, user: null, error: authDateCheck.error };
     }
 
     // Development mode: Allow test token
@@ -106,7 +143,9 @@ export const verifyTelegramInitData = (initData) => {
       .update(dataCheckString)
       .digest();
 
-    const isValid = Buffer.compare(hashBuffer, computed) === 0;
+    const isValid =
+      hashBuffer.length === computed.length &&
+      crypto.timingSafeEqual(hashBuffer, computed);
 
     if (!isValid) {
       return { isValid: false, user: null, error: 'Hash verification failed' };

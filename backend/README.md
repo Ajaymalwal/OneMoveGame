@@ -10,6 +10,19 @@ Backend API server for One Move Game with MongoDB database.
 - ✅ User progress tracking
 - ✅ Game statistics
 - ✅ Coin management
+- ✅ One-time TON onboarding + first-game bonuses
+
+## Reward Rules (TON)
+
+- Join bonus: `+0.01 TON` on first account creation
+- First game bonus: `+0.02 TON` on first submitted game
+- First-hour extra: `+0.01 TON` if the first submitted game happens within 1 hour of registration
+- Max welcome-path TON per user: `0.04 TON`
+
+Implementation notes:
+- Bonuses are tracked server-side and granted once per user
+- First-game bonuses are applied from `POST /api/game/submit-move`
+- Updated TON balance is returned in game submit response as `newTonBalance`
 
 ## Setup
 
@@ -37,6 +50,8 @@ NODE_ENV=development
 DAILY_PUZZLE_MAX_RETRIES=3
 LEADERBOARD_AUTO_DISTRIBUTE=true
 LEADERBOARD_AUTO_DISTRIBUTE_INTERVAL_MS=60000
+REFERRAL_REFERRED_TON_MIN=0.01
+REFERRAL_REFERRED_TON_MAX=0.04
 TON_PAYOUT_MODE=auto
 TON_NETWORK=testnet
 TONCENTER_API_KEY=your_toncenter_api_key
@@ -99,6 +114,57 @@ Example Monetag postback URL:
 ```
 https://YOUR_BACKEND_DOMAIN/api/postback/monetag?telegram_id={telegram_id}&event={event}&estimated_price={estimated_price}&token=YOUR_SECRET
 ```
+
+## Telegram Bot Admin Ops
+
+Admin Telegram IDs are configured with `TELEGRAM_ADMIN_IDS` (comma-separated IDs).
+
+### Commands
+
+- `/payouts [pending|paid|failed|manual|all]` - View payout records
+- `/process [limit]` - Process payouts from `pending`, `failed`, and `manual` states
+- `/requeue [failed|manual|all] [limit]` - Move selected payouts back to `pending` and reset attempts
+- `/precheck` - Check TON payout readiness (wallet state, balance, config)
+- `/stats` - View payout and user counters
+- `/brodcast <message>` - Broadcast message to all users with saved Telegram chat IDs
+
+### Payout Processing Behavior
+
+- `TON_PAYOUT_MODE=auto`: `/process` attempts on-chain transfer when TON center + treasury are ready.
+- `TON_PAYOUT_MODE=manual`: `/process` still scans and updates payout states, but payouts remain in `manual` until auto prerequisites are available.
+- If treasury balance is not enough for a payout, the payout stays `pending` and an admin alert is sent.
+- Retryable processing errors are returned to `pending` (instead of staying failed) so admins can retry.
+- Use `/requeue` to move `failed`/`manual` payouts back into `pending` for another processing pass.
+
+## Daily Active (DA) Flow
+
+DA is a win-gated daily reward line shown at the top of the Tasks screen.
+
+### Player Rules
+
+- User must **win at least one game today** before claiming DA.
+- Claim is manual (tap/click unlock for that day).
+- Odd days (`1,3,5,...`) reward TON (`+0.01` by default).
+- Even days (`2,4,6,...`) reward coins (`50` by default).
+- Missing a claim day resets streak progression to Day 1.
+
+### Day 1 Mapping
+
+- Day 1 uses first-game bonus behavior:
+  - If first-game TON bonus was not yet granted, claim credits first-game bonus TON.
+  - If already granted earlier, Day 1 claim is recorded without duplicate TON credit.
+
+### API Endpoints
+
+- `GET /api/user/daily-active/status` - current DA state and next reward
+- `POST /api/user/daily-active/claim` - claim today reward (requires today win)
+
+### Environment Variables
+
+- `DAILY_ACTIVE_ODD_DAY_TON` (default: `0.01`)
+- `DAILY_ACTIVE_EVEN_DAY_COINS` (default: `50`)
+- `REFERRAL_REFERRED_TON_MIN` (default: `0.01`)
+- `REFERRAL_REFERRED_TON_MAX` (default: `0.04`)
 
 ## Migration Notes
 

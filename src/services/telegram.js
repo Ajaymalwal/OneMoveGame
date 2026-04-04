@@ -172,3 +172,23 @@ export const shareTextWithApps = async ({ text, url } = {}) => {
 
   return false;
 };
+
+/**
+ * Open a Telegram invoice and resolve with payment status.
+ */
+export const openTelegramInvoice = (invoiceLink) => {
+  const tg = getTelegramWebApp();
+  if (!tg || typeof tg.openInvoice !== 'function') {
+    throw new Error('Telegram invoice is not available in this context');
+  }
+
+  return new Promise((resolve, reject) => {
+    try {
+      tg.openInvoice(invoiceLink, (status) => {
+        resolve(status || 'unknown');
+      });
+    } catch (error) {
+      reject(error);
+    }
+  });
+};
