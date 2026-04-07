@@ -117,6 +117,49 @@ export const setTelegramMainButton = (options = {}) => {
 };
 
 /**
+ * Control Telegram Mini App BackButton visibility.
+ */
+export const setTelegramBackButtonVisible = (isVisible) => {
+  const tg = getTelegramWebApp();
+  const backButton = tg?.BackButton;
+
+  if (!backButton) {
+    return;
+  }
+
+  if (isVisible) {
+    backButton.show?.();
+  } else {
+    backButton.hide?.();
+  }
+};
+
+/**
+ * Subscribe to Telegram Mini App BackButton clicks.
+ * Returns an unsubscribe cleanup function.
+ */
+export const onTelegramBackButtonClick = (callback) => {
+  const tg = getTelegramWebApp();
+  const backButton = tg?.BackButton;
+
+  if (!tg || !backButton || typeof callback !== 'function') {
+    return () => {};
+  }
+
+  if (typeof backButton.onClick === 'function' && typeof backButton.offClick === 'function') {
+    backButton.onClick(callback);
+    return () => backButton.offClick(callback);
+  }
+
+  if (typeof tg.onEvent === 'function' && typeof tg.offEvent === 'function') {
+    tg.onEvent('backButtonClicked', callback);
+    return () => tg.offEvent('backButtonClicked', callback);
+  }
+
+  return () => {};
+};
+
+/**
  * Show popup in Telegram
  */
 export const showTelegramPopup = (message, buttons = null) => {

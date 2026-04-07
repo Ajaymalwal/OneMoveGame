@@ -29,7 +29,11 @@ import {
 import { configAPI, gameAPI, userAPI } from './services/api'
 import { showInterstitialAd } from './services/ads'
 import { initAnalytics, setAnalyticsUser, trackEvent, trackScreen } from './services/analytics'
-import { getTelegramStartParam } from './services/telegram'
+import {
+  getTelegramStartParam,
+  onTelegramBackButtonClick,
+  setTelegramBackButtonVisible
+} from './services/telegram'
 
 const App = () => {
   const defaultConfig = {
@@ -997,6 +1001,84 @@ const App = () => {
     setCurrentScreen('tasks')
     setCurrentTab('home')
   }
+
+  useEffect(() => {
+    if (loading || !isAuthenticated || showOnboarding) {
+      setTelegramBackButtonVisible(false)
+      return
+    }
+
+    let backAction = null
+
+    if (currentScreen === 'home') {
+      if (currentTab === 'leaderboard' || currentTab === 'profile') {
+        backAction = () => {
+          setCurrentScreen('home')
+          setCurrentTab('home')
+        }
+      }
+    } else if (currentScreen === 'tasks') {
+      backAction = () => {
+        setCurrentScreen('home')
+        setCurrentTab('home')
+      }
+    } else if (currentScreen === 'levelSelect') {
+      backAction = () => {
+        setCurrentScreen('home')
+        setCurrentTab('home')
+      }
+    } else if (currentScreen === 'game') {
+      backAction = () => {
+        setCurrentScreen('levelSelect')
+        setCurrentTab('home')
+      }
+    } else if (currentScreen === 'win' || currentScreen === 'fail') {
+      backAction = () => {
+        setCurrentScreen('levelSelect')
+        setCurrentTab('home')
+      }
+    } else if (currentScreen === 'dailyPuzzle') {
+      backAction = () => {
+        setCurrentScreen('home')
+        setCurrentTab('home')
+      }
+    } else if (currentScreen === 'adminPayouts') {
+      backAction = () => {
+        window.location.hash = ''
+        setCurrentScreen('home')
+        setCurrentTab('home')
+      }
+    } else if (currentScreen === 'help') {
+      backAction = () => {
+        setCurrentScreen('home')
+        setCurrentTab('profile')
+      }
+    } else if (currentScreen === 'store') {
+      backAction = () => {
+        setCurrentScreen('home')
+        setCurrentTab('home')
+      }
+    }
+
+    if (!backAction) {
+      setTelegramBackButtonVisible(false)
+      return
+    }
+
+    setTelegramBackButtonVisible(true)
+    const unsubscribe = onTelegramBackButtonClick(() => {
+      trackEvent('telegram_back_button', {
+        screen: currentScreen,
+        tab: currentTab
+      })
+      backAction()
+    })
+
+    return () => {
+      unsubscribe()
+      setTelegramBackButtonVisible(false)
+    }
+  }, [loading, isAuthenticated, showOnboarding, currentScreen, currentTab])
 
   // Show loading screen
   if (loading) {
