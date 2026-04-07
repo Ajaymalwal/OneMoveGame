@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>One Move Game - Privacy Policy</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
       :root {
         color-scheme: light;
@@ -44,10 +45,27 @@
         border: 1px solid #d6e8da;
         border-radius: 10px;
       }
+      .back-button {
+        appearance: none;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 16px;
+        background: #132016;
+        color: #ffffff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+        margin-bottom: 16px;
+        box-shadow: 0 10px 24px rgba(19, 32, 22, 0.12);
+      }
+      .back-button:hover {
+        background: #1b2d1f;
+      }
     </style>
   </head>
   <body>
     <div class="wrap">
+      <button type="button" class="back-button" id="back-button" aria-label="Go back">← Back</button>
       <div class="card">
         <h1>Privacy Policy</h1>
         <p class="meta">Effective date: April 4, 2026</p>
@@ -102,5 +120,46 @@
         </p>
       </div>
     </div>
+    <script>
+      (function () {
+        function goBack() {
+          if (window.history.length > 1) {
+            window.history.back();
+            return;
+          }
+
+          if (document.referrer) {
+            try {
+              var referrerUrl = new URL(document.referrer);
+              if (referrerUrl.origin === window.location.origin) {
+                window.location.href = referrerUrl.href;
+                return;
+              }
+            } catch (error) {}
+          }
+
+          window.location.href = '/';
+        }
+
+        var button = document.getElementById('back-button');
+        if (button) {
+          button.addEventListener('click', goBack);
+        }
+
+        var tg = window.Telegram && window.Telegram.WebApp;
+        if (!tg || !tg.BackButton) {
+          return;
+        }
+
+        tg.ready();
+        tg.BackButton.show();
+
+        if (typeof tg.BackButton.onClick === 'function') {
+          tg.BackButton.onClick(goBack);
+        } else if (typeof tg.onEvent === 'function') {
+          tg.onEvent('backButtonClicked', goBack);
+        }
+      })();
+    </script>
   </body>
 </html>
