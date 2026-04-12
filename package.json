@@ -10,7 +10,6 @@
     "lint": "eslint src --ext .js,.jsx,.ts,.tsx"
   },
   "dependencies": {
-    "@telegram-apps/analytics": "^1.6.4",
     "@tonconnect/ui": "^2.0.9",
     "axios": "^1.13.4",
     "react": "^18.2.0",
