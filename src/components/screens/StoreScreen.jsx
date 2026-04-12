@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { userAPI } from '../../services/api'
 import { openTelegramInvoice } from '../../services/telegram'
+import {
+  buildTelegramStarsInvoicePayload,
+  registerTelegramInvoice
+} from '../../services/telegramAnalytics'
 import TonIcon from '../TonIcon'
 
 const CURRENCIES = ['coins', 'stars', 'ton']
@@ -173,6 +177,13 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
       if (!invoiceLink || !payload) {
         throw new Error('Invalid invoice response')
       }
+
+      const telegramAnalyticsInvoice = buildTelegramStarsInvoicePayload({
+        invoiceLink,
+        invoicePayload: payload,
+        packageInfo: invoiceResponse?.data?.package || targetPackage
+      })
+      await registerTelegramInvoice(telegramAnalyticsInvoice)
 
       const pendingValue = {
         payload,
