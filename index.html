@@ -32,25 +32,45 @@
             : explicitAppName,
           env: env === 'STG' ? 'STG' : 'PROD'
         };
+        window.__telegramAnalyticsStatus = {
+          scriptLoaded: false,
+          initialized: false,
+          hasToken: !isMissing(token),
+          appName: window.__telegramAnalyticsConfig.appName,
+          env: window.__telegramAnalyticsConfig.env,
+          error: null
+        };
 
         window.initTelegramAnalytics = function () {
+          window.__telegramAnalyticsStatus.scriptLoaded = true;
           var config = window.__telegramAnalyticsConfig;
           if (!window.telegramAnalytics || typeof window.telegramAnalytics.init !== 'function') {
+            window.__telegramAnalyticsStatus.error = 'sdk_script_not_available';
             console.warn('Telegram Analytics SDK script is not available.');
             return;
           }
           if (isMissing(config.token) || isMissing(config.appName)) {
+            window.__telegramAnalyticsStatus.hasToken = !isMissing(config.token);
+            window.__telegramAnalyticsStatus.error = 'not_configured';
             console.warn('Telegram Analytics is not configured. Set real VITE_TELEGRAM_ANALYTICS_TOKEN and VITE_TELEGRAM_ANALYTICS_APP_NAME values at build time.');
             return;
           }
 
-          window.telegramAnalytics.init({
-            token: config.token,
-            appName: config.appName,
-            env: config.env
-          });
-          window.__telegramAnalyticsReady = true;
-          window.dispatchEvent(new Event('telegramAnalyticsReady'));
+          try {
+            window.telegramAnalytics.init({
+              token: config.token,
+              appName: config.appName,
+              env: config.env
+            });
+            window.__telegramAnalyticsReady = true;
+            window.__telegramAnalyticsStatus.initialized = true;
+            window.__telegramAnalyticsStatus.hasToken = true;
+            window.__telegramAnalyticsStatus.error = null;
+            window.dispatchEvent(new Event('telegramAnalyticsReady'));
+          } catch (error) {
+            window.__telegramAnalyticsStatus.error = error && error.message ? error.message : 'init_failed';
+            console.error('Telegram Analytics init failed:', error);
+          }
         };
       })();
     </script>
