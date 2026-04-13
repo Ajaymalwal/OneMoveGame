@@ -975,14 +975,16 @@ const App = () => {
       coins: nextCoins,
       tickets: nextTickets,
       stars: nextStars,
-      tonBalance: balances.tonBalance ?? prev.tonBalance
+      tonBalance: balances.tonBalance ?? prev.tonBalance,
+      activeBoost: balances.activeBoost ?? prev.activeBoost
     } : prev))
 
     updateCachedUserStats({
       coins: nextCoins,
       tickets: nextTickets,
       stars: nextStars,
-      tonBalance: balances.tonBalance
+      tonBalance: balances.tonBalance,
+      activeBoost: balances.activeBoost
     })
     setProfileRefreshTick(prev => prev + 1)
   }

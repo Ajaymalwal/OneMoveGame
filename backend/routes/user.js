@@ -12,15 +12,18 @@ import { protect, requireAdmin, requireInternalOrAdmin } from '../middleware/aut
 import { createStarsInvoiceLink } from '../services/telegramBot.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
+import {
+  ECONOMY_ITEMS,
+  applyPurchaseGrant,
+  buildPurchaseCurrencySequence,
+  computeItemPricing,
+  getNumber,
+  getUtcDateKey,
+  resetDailyEconomyStats,
+  roundTon
+} from '../utils/economy.js';
 
 const router = express.Router();
-
-const getNumber = (value, fallback) => {
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
-const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
 const DAILY_ACTIVE_ODD_DAY_TON = Number(process.env.DAILY_ACTIVE_ODD_DAY_TON || 0.01);
 const DAILY_ACTIVE_EVEN_DAY_COINS = getNumber(process.env.DAILY_ACTIVE_EVEN_DAY_COINS, 50);
@@ -71,189 +74,6 @@ const STARS_TOPUP_PACKAGES = parseStarsTopupPackages();
 
 const findStarsTopupPackage = (packageId) =>
   STARS_TOPUP_PACKAGES.find((entry) => entry.id === packageId) || null;
-
-const PURCHASE_CURRENCY_ORDER = ['coins', 'stars', 'ton'];
-
-const buildPurchaseCurrencySequence = (requestedCurrency = 'coins') => {
-  const requested = PURCHASE_CURRENCY_ORDER.includes(requestedCurrency)
-    ? requestedCurrency
-    : 'coins';
-
-  const sequence = [requested];
-  for (const currency of PURCHASE_CURRENCY_ORDER) {
-    if (currency === requested) continue;
-    // Stricter spend control: never auto-fallback into stars unless user selected stars.
-    if (currency === 'stars' && requested !== 'stars') continue;
-    sequence.push(currency);
-  }
-
-  return sequence;
-};
-
-const ECONOMY_ITEMS = {
-  daily_retry_extra_attempt: {
-    id: 'daily_retry_extra_attempt',
-    category: 'daily_puzzle',
-    title: 'Daily Retry +1',
-    limits: { perDay: 6 },
-    pricing: { coins: 25, stars: 1, ton: 0.003, ads: { views: 1, enabled: true } },
-    escalation: { enabled: true, multiplierPerRepeat: 1.2, maxMultiplier: 2.5 },
-    counterKey: 'retryPaidCount',
-    grant: { consumable: 'daily_retry' }
-  },
-  main_show_solution: {
-    id: 'main_show_solution',
-    category: 'main_game',
-    title: 'Show Solution',
-    limits: { perDay: 3 },
-    pricing: { coins: 80, stars: 4, ton: 0.01, ads: { views: 2, enabled: true } },
-    escalation: { enabled: true, multiplierPerRepeat: 1.35, maxMultiplier: 3 },
-    counterKey: 'solutionPaidCount',
-    grant: { consumable: 'show_solution' }
-  },
-  main_hint_t1: {
-    id: 'main_hint_t1',
-    category: 'main_game',
-    title: 'Hint I',
-    limits: { perDay: 20 },
-    pricing: { coins: 20, stars: 1, ton: 0.002, ads: { views: 1, enabled: true } },
-    escalation: { enabled: false },
-    counterKey: 'hintPaidCount',
-    grant: { consumable: 'hint_t1' }
-  },
-  main_hint_t2: {
-    id: 'main_hint_t2',
-    category: 'main_game',
-    title: 'Hint II',
-    limits: { perDay: 20 },
-    pricing: { coins: 40, stars: 2, ton: 0.004, ads: { views: 1, enabled: true } },
-    escalation: { enabled: false },
-    counterKey: 'hintPaidCount',
-    grant: { consumable: 'hint_t2' }
-  },
-  main_hint_t3: {
-    id: 'main_hint_t3',
-    category: 'main_game',
-    title: 'Hint III',
-    limits: { perDay: 20 },
-    pricing: { coins: 70, stars: 4, ton: 0.008, ads: { views: 0, enabled: false } },
-    escalation: { enabled: false },
-    counterKey: 'hintPaidCount',
-    grant: { consumable: 'hint_t3' }
-  },
-  store_ticket_x1: {
-    id: 'store_ticket_x1',
-    category: 'store',
-    title: 'Ticket x1',
-    limits: { perDay: 20 },
-    pricing: { coins: 100, stars: 1, ton: 0.01, ads: { views: 0, enabled: false } },
-    escalation: { enabled: false },
-    counterKey: 'boostsBoughtCount',
-    grant: { tickets: 1 }
-  },
-  store_ticket_x3: {
-    id: 'store_ticket_x3',
-    category: 'store',
-    title: 'Ticket x3',
-    limits: { perDay: 20 },
-    pricing: { coins: 280, stars: 3, ton: 0.03, ads: { views: 0, enabled: false } },
-    escalation: { enabled: false },
-    counterKey: 'boostsBoughtCount',
-    grant: { tickets: 3 }
-  },
-  store_boost_2x_30m: {
-    id: 'store_boost_2x_30m',
-    category: 'store',
-    title: '2x Coins (30m)',
-    limits: { perDay: 2 },
-    pricing: { coins: 220, stars: 2, ton: 0.02, ads: { views: 0, enabled: false } },
-    escalation: { enabled: false },
-    counterKey: 'boostsBoughtCount',
-    grant: { boostMultiplier: 2, boostDurationMinutes: 30 }
-  },
-  store_boost_2x_2h: {
-    id: 'store_boost_2x_2h',
-    category: 'store',
-    title: '2x Coins (2h)',
-    limits: { perDay: 2 },
-    pricing: { coins: 600, stars: 5, ton: 0.05, ads: { views: 0, enabled: false } },
-    escalation: { enabled: false },
-    counterKey: 'boostsBoughtCount',
-    grant: { boostMultiplier: 2, boostDurationMinutes: 120 }
-  }
-};
-
-const resetDailyEconomyStats = (user) => {
-  const todayKey = getUtcDateKey();
-  if (!user.economyStats || user.economyStats.lastResetDate !== todayKey) {
-    user.economyStats = {
-      lastResetDate: todayKey,
-      retryPaidCount: 0,
-      solutionPaidCount: 0,
-      hintPaidCount: 0,
-      boostsBoughtCount: 0
-    };
-  }
-};
-
-const roundTon = (value) => Math.round(value * 1000) / 1000;
-
-const computeItemPricing = (item, count = 0) => {
-  const escalation = item.escalation || { enabled: false };
-  const multiplier = escalation.enabled
-    ? Math.min(
-      escalation.maxMultiplier || 3,
-      Math.pow(escalation.multiplierPerRepeat || 1, count)
-    )
-    : 1;
-
-  return {
-    multiplier,
-    coins: Math.max(1, Math.ceil(item.pricing.coins * multiplier)),
-    stars: Math.max(1, Math.ceil(item.pricing.stars * multiplier)),
-    ton: roundTon(Math.max(0.001, item.pricing.ton * multiplier)),
-    ads: item.pricing.ads
-  };
-};
-
-const applyPurchaseGrant = (user, item) => {
-  const granted = {
-    tickets: 0,
-    boostMultiplier: null,
-    boostDurationMinutes: null,
-    consumable: null
-  };
-
-  if (item.grant?.tickets) {
-    const qty = Math.max(1, getNumber(item.grant.tickets, 1));
-    user.tickets = (user.tickets || 0) + qty;
-    granted.tickets = qty;
-  }
-
-  if (item.grant?.boostMultiplier && item.grant?.boostDurationMinutes) {
-    const durationMinutes = Math.max(1, getNumber(item.grant.boostDurationMinutes, 30));
-    const multiplier = Number(item.grant.boostMultiplier) || 2;
-    const now = Date.now();
-    const currentExpiryTs = user.activeBoost?.expiresAt
-      ? new Date(user.activeBoost.expiresAt).getTime()
-      : 0;
-    const baseTs = currentExpiryTs > now ? currentExpiryTs : now;
-    const nextExpiry = new Date(baseTs + (durationMinutes * 60 * 1000));
-    user.activeBoost = {
-      id: item.id,
-      multiplier,
-      expiresAt: nextExpiry
-    };
-    granted.boostMultiplier = multiplier;
-    granted.boostDurationMinutes = durationMinutes;
-  }
-
-  if (item.grant?.consumable) {
-    granted.consumable = item.grant.consumable;
-  }
-
-  return granted;
-};
 
 const getReferralReferredTonReward = () => {
   const min = Math.max(0, Math.min(REFERRAL_REFERRED_TON_MIN, REFERRAL_REFERRED_TON_MAX));
@@ -624,7 +444,7 @@ router.post('/stars/topup/invoice', protect, async (req, res) => {
       return res.status(400).json({ message: 'Invalid stars package' });
     }
 
-    const user = await User.findById(req.user._id).select('_id telegramId stars');
+    const user = await User.findById(req.user._id).select('_id telegramId');
     if (!user?.telegramId) {
       return res.status(400).json({ message: 'Telegram account is required for Stars purchase' });
     }
@@ -647,12 +467,11 @@ router.post('/stars/topup/invoice', protect, async (req, res) => {
       payload,
       invoiceLink,
       status: 'pending',
+      purpose: 'topup',
       context: {
         source: typeof context?.source === 'string' ? context.source : 'store',
-        itemId: typeof context?.itemId === 'string' ? context.itemId : null,
-        missingStars: Number.isFinite(Number(context?.missingStars))
-          ? Math.max(0, Number(context.missingStars))
-          : null
+        itemId: null,
+        missingStars: null
       }
     });
 
@@ -666,6 +485,104 @@ router.post('/stars/topup/invoice', protect, async (req, res) => {
   } catch (error) {
     console.error('Create stars invoice error:', error);
     return res.status(500).json({ message: 'Failed to create stars invoice' });
+  }
+});
+
+/**
+ * @route   POST /api/user/purchase/stars/invoice
+ * @desc    Create Telegram Stars invoice for a direct economy item purchase
+ * @access  Private
+ */
+router.post('/purchase/stars/invoice', protect, async (req, res) => {
+  try {
+    const { itemId, context = {} } = req.body || {};
+    const item = ECONOMY_ITEMS[itemId];
+
+    if (!item) {
+      return res.status(400).json({ message: 'Invalid itemId' });
+    }
+
+    const user = await User.findById(req.user._id).select('_id telegramId economyStats');
+    if (!user?.telegramId) {
+      return res.status(400).json({ message: 'Telegram account is required for Stars purchase' });
+    }
+
+    resetDailyEconomyStats(user);
+    const count = getNumber(user.economyStats?.[item.counterKey], 0);
+    const perDayLimit = item.limits?.perDay || 0;
+    const activePendingPurchases = perDayLimit > 0
+      ? await StarsTopup.countDocuments({
+        userId: user._id,
+        purpose: 'purchase',
+        'context.itemId': item.id,
+        status: { $in: ['pending', 'processing'] },
+        createdAt: { $gte: new Date(Date.now() - 30 * 60 * 1000) }
+      })
+      : 0;
+
+    if (perDayLimit > 0 && count + activePendingPurchases >= perDayLimit) {
+      return res.status(400).json({ message: 'Daily limit reached for this item' });
+    }
+
+    const pricing = computeItemPricing(item, count);
+    const title = item.title;
+    const description = `Buy ${item.title} in One Move Game`;
+    const payload = `stars_purchase:${user.telegramId}:${item.id}:${Date.now()}:${crypto.randomUUID()}`;
+    const invoiceLink = await createStarsInvoiceLink({
+      title,
+      description,
+      payload,
+      amountStars: pricing.stars
+    });
+
+    await StarsTopup.create({
+      userId: user._id,
+      telegramId: String(user.telegramId),
+      packageId: item.id,
+      starsAmount: pricing.stars,
+      totalAmount: pricing.stars,
+      currency: 'XTR',
+      payload,
+      invoiceLink,
+      status: 'pending',
+      purpose: 'purchase',
+      context: {
+        source: typeof context?.source === 'string' ? context.source : 'store',
+        itemId: item.id,
+        missingStars: null
+      },
+      purchase: {
+        itemId: item.id,
+        pricing: {
+          coins: pricing.coins,
+          stars: pricing.stars,
+          ton: pricing.ton,
+          multiplier: pricing.multiplier
+        }
+      }
+    });
+
+    return res.json({
+      success: true,
+      payload,
+      item: {
+        id: item.id,
+        title: item.title,
+        category: item.category
+      },
+      package: {
+        id: item.id,
+        stars: pricing.stars,
+        title,
+        description
+      },
+      pricing,
+      currency: 'XTR',
+      invoiceLink
+    });
+  } catch (error) {
+    console.error('Create Stars purchase invoice error:', error);
+    return res.status(500).json({ message: 'Failed to create Stars purchase invoice' });
   }
 });
 
@@ -684,23 +601,60 @@ router.get('/stars/topup/status', protect, async (req, res) => {
     const topup = await StarsTopup.findOne({
       payload,
       userId: req.user._id
-    }).select('packageId starsAmount totalAmount currency status payload paidAt createdAt updatedAt');
+    }).select('purpose packageId starsAmount totalAmount currency status payload paidAt createdAt updatedAt context purchase error');
 
     if (!topup) {
-      return res.status(404).json({ message: 'Top-up record not found' });
+      return res.status(404).json({ message: 'Stars payment record not found' });
     }
 
-    const user = await User.findById(req.user._id).select('stars');
+    const user = await User.findById(req.user._id).select('coins stars tonBalance tickets activeBoost');
     return res.json({
       success: true,
       topup,
       balances: {
-        stars: user?.stars || 0
+        coins: user?.coins || 0,
+        stars: user?.stars || 0,
+        tonBalance: user?.tonBalance || 0,
+        tickets: user?.tickets || 0,
+        activeBoost: user?.activeBoost || null
       }
     });
   } catch (error) {
     console.error('Stars top-up status error:', error);
     return res.status(500).json({ message: 'Failed to fetch stars top-up status' });
+  }
+});
+
+/**
+ * @route   POST /api/user/stars/payment/cancel
+ * @desc    Mark a client-cancelled Telegram Stars invoice as cancelled
+ * @access  Private
+ */
+router.post('/stars/payment/cancel', protect, async (req, res) => {
+  try {
+    const payload = String(req.body?.payload || '');
+    if (!payload) {
+      return res.status(400).json({ message: 'payload is required' });
+    }
+
+    await StarsTopup.findOneAndUpdate(
+      {
+        payload,
+        userId: req.user._id,
+        status: 'pending'
+      },
+      {
+        $set: {
+          status: 'cancelled',
+          error: 'client_cancelled'
+        }
+      }
+    );
+
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Cancel Stars payment error:', error);
+    return res.status(500).json({ message: 'Failed to cancel Stars payment' });
   }
 });
 
@@ -724,7 +678,7 @@ router.get('/admin/stars-topups', protect, requireAdmin, async (req, res) => {
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
-        .select('telegramId packageId starsAmount totalAmount currency status createdAt updatedAt paidAt payload context error')
+        .select('telegramId purpose packageId starsAmount totalAmount currency status createdAt updatedAt paidAt payload context purchase error')
         .lean(),
       StarsTopup.countDocuments(query)
     ]);

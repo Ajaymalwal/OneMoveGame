@@ -52,7 +52,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
       setTotalPages(response.data.totalPages || 1)
       trackEvent('admin_stars_topups_refresh', { status: nextStatus, page: nextPage })
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load stars top-ups')
+      setError(err.response?.data?.message || 'Failed to load Stars payments')
     } finally {
       setLoading(false)
     }
@@ -90,7 +90,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
         <div>
           <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-white">Admin Audit</h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            {mode === 'tonPayouts' ? 'TON payout queue' : 'Telegram Stars top-up history'}
+            {mode === 'tonPayouts' ? 'TON payout queue' : 'Telegram Stars payment history'}
           </p>
         </div>
         <button
@@ -121,7 +121,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
                 : 'border-zinc-200 dark:border-white/10 bg-white dark:bg-surface-dark text-zinc-700 dark:text-zinc-300'
             }`}
           >
-            Stars Top-ups
+            Stars Payments
           </button>
         </div>
         <input
@@ -153,6 +153,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
               <>
                 <option value="all">All</option>
                 <option value="pending">Pending</option>
+                <option value="processing">Processing</option>
                 <option value="paid">Paid</option>
                 <option value="failed">Failed</option>
                 <option value="cancelled">Cancelled</option>
@@ -190,7 +191,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
       <div className="flex-1 overflow-y-auto px-6 pb-6 pt-4 space-y-3">
         {items.length === 0 && !loading && (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            {mode === 'tonPayouts' ? 'No payouts found.' : 'No Stars top-ups found.'}
+            {mode === 'tonPayouts' ? 'No payouts found.' : 'No Stars payments found.'}
           </p>
         )}
         {items.map((item) => {
@@ -202,7 +203,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
                   <span className="text-xs uppercase tracking-wide text-zinc-500">{item.status}</span>
                 </div>
                 <div className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-                  Package: {item.packageId} • Currency: {item.currency}
+                  {item.purpose || 'topup'}: {item.packageId} • Currency: {item.currency}
                 </div>
                 <div className="mt-2 text-sm font-semibold text-zinc-800 dark:text-zinc-100">
                   {item.starsAmount} stars (charged {item.totalAmount} {item.currency})

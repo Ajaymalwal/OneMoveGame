@@ -52,7 +52,6 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
   const [loading, setLoading] = useState(true)
   const [quotes, setQuotes] = useState([])
   const [exchange, setExchange] = useState(null)
-  const [topupPackages, setTopupPackages] = useState([])
   const [currencyByItem, setCurrencyByItem] = useState({})
   const [buyingItemId, setBuyingItemId] = useState(null)
   const [pendingTopup, setPendingTopup] = useState(() => readPendingTopup())
@@ -61,14 +60,10 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
   const fetchQuotes = async () => {
     setLoading(true)
     try {
-      const [quoteResponse, starsPackagesResponse] = await Promise.all([
-        userAPI.getPurchaseQuote(),
-        userAPI.getStarsTopupPackages()
-      ])
+      const quoteResponse = await userAPI.getPurchaseQuote()
       const nextQuotes = quoteResponse?.data?.quotes || []
       setQuotes(nextQuotes)
       setExchange(quoteResponse?.data?.exchange || null)
-      setTopupPackages(starsPackagesResponse?.data?.packages || [])
 
       setCurrencyByItem((prev) => {
         const next = { ...prev }
@@ -99,10 +94,6 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
     return [...quotes].sort((a, b) => a.title.localeCompare(b.title))
   }, [quotes])
 
-  const sortedTopupPackages = useMemo(() => {
-    return [...topupPackages].sort((a, b) => (a.stars || 0) - (b.stars || 0))
-  }, [topupPackages])
-
   const pollTopupStatus = async (payload, maxAttempts = 10) => {
     let latest = null
     for (let index = 0; index < maxAttempts; index += 1) {
@@ -116,6 +107,35 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
     return latest
   }
 
+  const showGrantedAlert = (granted = {}) => {
+    if (granted.tickets > 0) {
+      alert(`Purchased successfully! +${granted.tickets} ticket(s)`)
+    } else if (granted.boostMultiplier) {
+      alert(`Boost activated: ${granted.boostMultiplier}x for ${granted.boostDurationMinutes} minutes`)
+    } else {
+      alert('Purchase successful')
+    }
+  }
+
+  const applyPurchaseResponse = (response) => {
+    const balances = response?.data?.balances
+    if (balances && typeof onBalancesUpdate === 'function') {
+      onBalancesUpdate(balances)
+    }
+
+    showGrantedAlert(response?.data?.granted || {})
+  }
+
+  const applyStarsPaymentResult = (topupResult) => {
+    if (topupResult?.balances && typeof onBalancesUpdate === 'function') {
+      onBalancesUpdate(topupResult.balances)
+    }
+
+    if (topupResult?.topup?.purpose === 'purchase') {
+      showGrantedAlert(topupResult?.topup?.purchase?.granted || {})
+    }
+  }
+
   const handleCheckPendingTopup = async () => {
     if (!pendingTopup?.payload || checkingPending) return
     setCheckingPending(true)
@@ -123,17 +143,21 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
       const topupResult = await pollTopupStatus(pendingTopup.payload, 3)
       const status = topupResult?.topup?.status
       if (status === 'paid') {
-        if (topupResult?.balances && typeof onBalancesUpdate === 'function') {
-          onBalancesUpdate(topupResult.balances)
-        }
+        applyStarsPaymentResult(topupResult)
         setPendingTopup(null)
         savePendingTopup(null)
-        alert('Pending Stars payment confirmed and balance updated')
+
         await fetchQuotes()
         return
       }
 
-      if (status === 'failed' || status === 'cancelled') {
+      if (status === 'failed') {
+        setPendingTopup(null)
+        savePendingTopup(null)
+        alert('Stars payment was received, but the purchase could not be completed. Please contact support.')
+      }
+
+      if (status === 'cancelled') {
         setPendingTopup(null)
         savePendingTopup(null)
       }
@@ -154,23 +178,10 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
     if (selectedCurrency !== 'stars') return
 
     const selectedPrice = Number(quote?.pricing?.stars || 0)
-    const availableStars = Number(quote?.balances?.stars || 0)
-    const missingStars = Math.max(1, selectedPrice - availableStars)
-    const targetPackage = sortedTopupPackages.find((entry) => (entry.stars || 0) >= missingStars)
-      || sortedTopupPackages[sortedTopupPackages.length - 1]
-
-    if (!targetPackage) {
-      alert('No stars top-up packages configured')
-      return
-    }
 
     setBuyingItemId(itemId)
     try {
-      const invoiceResponse = await userAPI.createStarsTopupInvoice(targetPackage.id, {
-        source: 'store',
-        itemId,
-        missingStars
-      })
+      const invoiceResponse = await userAPI.createStarsPurchaseInvoice(itemId, { source: 'store' })
 
       const invoiceLink = invoiceResponse?.data?.invoiceLink
       const payload = invoiceResponse?.data?.payload
@@ -178,17 +189,25 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
         throw new Error('Invalid invoice response')
       }
 
+      const packageInfo = invoiceResponse?.data?.package || {
+        id: itemId,
+        stars: selectedPrice,
+        title: quote.title,
+        description: `Buy ${quote.title} in One Move Game`
+      }
       const telegramAnalyticsInvoice = buildTelegramStarsInvoicePayload({
         invoiceLink,
         invoicePayload: payload,
-        packageInfo: invoiceResponse?.data?.package || targetPackage
+        packageInfo
       })
       await registerTelegramInvoice(telegramAnalyticsInvoice)
 
       const pendingValue = {
         payload,
-        packageId: targetPackage.id,
-        stars: targetPackage.stars,
+        packageId: packageInfo.id,
+        itemId,
+        stars: packageInfo.stars,
+        purpose: 'purchase',
         createdAt: Date.now()
       }
       setPendingTopup(pendingValue)
@@ -196,30 +215,36 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
 
       const status = await openTelegramInvoice(invoiceLink)
       if (status === 'cancelled') {
-        alert('Stars purchase cancelled')
+        userAPI.cancelStarsPayment(payload).catch(() => {})
+        setPendingTopup(null)
+        savePendingTopup(null)
         return
       }
 
       if (status === 'failed') {
+        setPendingTopup(null)
+        savePendingTopup(null)
         alert('Stars purchase failed. Please try again.')
         return
       }
 
       const topupResult = await pollTopupStatus(payload)
-      const paid = topupResult?.topup?.status === 'paid'
+      const topupStatus = topupResult?.topup?.status
+      const paid = topupStatus === 'paid'
+      if (topupStatus === 'failed') {
+        alert('Stars payment was received, but the purchase could not be completed. Please contact support.')
+        return
+      }
+
       if (!paid) {
         alert('Payment is processing. Please retry in a few seconds.')
         return
       }
 
-      if (topupResult?.balances && typeof onBalancesUpdate === 'function') {
-        onBalancesUpdate(topupResult.balances)
-      }
-
+      applyStarsPaymentResult(topupResult)
       setPendingTopup(null)
       savePendingTopup(null)
 
-      alert(`Stars added: +${targetPackage.stars}`)
       await fetchQuotes()
     } catch (error) {
       const message = error?.response?.data?.message || error?.message || 'Failed to buy stars'
@@ -235,19 +260,7 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
     setBuyingItemId(itemId)
     try {
       const response = await userAPI.purchaseItem(itemId, currency, { source: 'store' })
-      const balances = response?.data?.balances
-      if (balances && typeof onBalancesUpdate === 'function') {
-        onBalancesUpdate(balances)
-      }
-
-      const granted = response?.data?.granted || {}
-      if (granted.tickets > 0) {
-        alert(`Purchased successfully! +${granted.tickets} ticket(s)`)
-      } else if (granted.boostMultiplier) {
-        alert(`Boost activated: ${granted.boostMultiplier}x for ${granted.boostDurationMinutes} minutes`)
-      } else {
-        alert('Purchase successful')
-      }
+      applyPurchaseResponse(response)
 
       await fetchQuotes()
     } catch (error) {
@@ -306,8 +319,8 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
         ) : sortedQuotes.map((quote) => {
           const selectedCurrency = currencyByItem[quote.itemId] || 'coins'
           const selectedPrice = quote.pricing?.[selectedCurrency]
-          const canAfford = Boolean(quote.affordability?.[selectedCurrency])
-          const needsStarsTopup = selectedCurrency === 'stars' && !canAfford
+          const isTelegramStars = selectedCurrency === 'stars'
+          const canAfford = isTelegramStars || Boolean(quote.affordability?.[selectedCurrency])
           const isBuying = buyingItemId === quote.itemId
 
           return (
@@ -347,19 +360,17 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
                   Remaining today: {quote.limits?.remainingToday}
                 </p>
                 <button
-                  onClick={() => (needsStarsTopup ? handleBuyStars(quote) : handleBuy(quote))}
-                  disabled={isBuying || quote.limits?.remainingToday <= 0 || (!canAfford && !needsStarsTopup)}
+                  onClick={() => (isTelegramStars ? handleBuyStars(quote) : handleBuy(quote))}
+                  disabled={isBuying || quote.limits?.remainingToday <= 0 || !canAfford}
                   className={`px-4 py-2 rounded-lg font-semibold text-sm transition-all ${
-                    isBuying || quote.limits?.remainingToday <= 0 || (!canAfford && !needsStarsTopup)
+                    isBuying || quote.limits?.remainingToday <= 0 || !canAfford
                       ? 'bg-zinc-200 dark:bg-white/10 text-zinc-400 dark:text-zinc-500 cursor-not-allowed'
                       : 'bg-primary hover:bg-[#0fd671] text-[#0d1b14]'
                   }`}
                 >
                   {isBuying
                     ? 'Processing...'
-                    : needsStarsTopup
-                      ? 'Buy Stars'
-                      : `Buy ${selectedPrice} ${selectedCurrency}`}
+                    : `Buy ${selectedPrice} ${currencyLabel[selectedCurrency]}`}
                 </button>
               </div>
             </div>

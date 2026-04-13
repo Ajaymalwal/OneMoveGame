@@ -2,6 +2,7 @@ import TelegramBot from 'node-telegram-bot-api';
 import User from '../models/User.js';
 import TonPayout from '../models/TonPayout.js';
 import StarsTopup from '../models/StarsTopup.js';
+import EconomyTransaction from '../models/EconomyTransaction.js';
 import pino from 'pino';
 import {
   isToncenterConfigured,
@@ -11,6 +12,12 @@ import {
   getTreasuryPrecheck
 } from './toncenter.js';
 import { sanitizeError } from '../utils/safeError.js';
+import {
+  ECONOMY_ITEMS,
+  applyPurchaseGrant,
+  getNumber,
+  resetDailyEconomyStats
+} from '../utils/economy.js';
 
 const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
@@ -174,6 +181,49 @@ const isAdmin = (telegramId) => {
 
 const getStarsProviderToken = () => process.env.TELEGRAM_STARS_PROVIDER_TOKEN || '';
 
+const processStarsItemPurchase = async (topup, user, payload) => {
+  const itemId = topup.purchase?.itemId || topup.context?.itemId || topup.packageId;
+  const item = ECONOMY_ITEMS[itemId];
+  if (!item) {
+    throw new Error(`purchase_item_not_found:${itemId || 'missing'}`);
+  }
+
+  resetDailyEconomyStats(user);
+  const count = getNumber(user.economyStats?.[item.counterKey], 0);
+  user.economyStats[item.counterKey] = count + 1;
+  const granted = applyPurchaseGrant(user, item);
+  await user.save();
+
+  const transaction = await EconomyTransaction.create({
+    userId: user._id,
+    itemId: item.id,
+    currencyUsed: 'stars',
+    amountCharged: topup.totalAmount,
+    basePricing: {
+      coins: item.pricing.coins,
+      stars: item.pricing.stars,
+      ton: item.pricing.ton
+    },
+    multiplier: topup.purchase?.pricing?.multiplier || 1,
+    context: {
+      source: topup.context?.source || 'telegram_stars_purchase',
+      meta: {
+        payload,
+        telegramPaymentChargeId: topup.telegramPaymentChargeId || null
+      }
+    },
+    granted
+  });
+
+  topup.purchase = {
+    ...(topup.purchase?.toObject ? topup.purchase.toObject() : topup.purchase || {}),
+    itemId: item.id,
+    granted,
+    economyTransactionId: transaction._id,
+    processedAt: new Date()
+  };
+};
+
 const processSuccessfulStarsPayment = async (msg) => {
   const payment = msg?.successful_payment;
   if (!payment) return;
@@ -192,7 +242,7 @@ const processSuccessfulStarsPayment = async (msg) => {
     }
 
     if (pendingTopup.status === 'paid') {
-      logger.info({ payload, userId: pendingTopup.userId.toString() }, 'Stars topup already processed');
+      logger.info({ payload, userId: pendingTopup.userId.toString() }, 'Stars payment already processed');
       return;
     }
 
@@ -213,40 +263,59 @@ const processSuccessfulStarsPayment = async (msg) => {
       return;
     }
 
-    const updatedTopup = await StarsTopup.findOneAndUpdate(
-      { _id: pendingTopup._id, status: { $ne: 'paid' } },
+    const processingTopup = await StarsTopup.findOneAndUpdate(
+      { _id: pendingTopup._id, status: 'pending' },
       {
         $set: {
-          status: 'paid',
+          status: 'processing',
           telegramPaymentChargeId: payment.telegram_payment_charge_id || null,
           providerPaymentChargeId: payment.provider_payment_charge_id || null,
-          paidAt: new Date(),
           error: null
         }
       },
       { new: true }
     );
 
-    if (!updatedTopup) {
-      logger.info({ payload }, 'Stars topup was already paid by another update handler');
+    if (!processingTopup) {
+      logger.info({ payload, status: pendingTopup.status }, 'Stars payment already claimed by another handler');
       return;
     }
 
-    const user = await User.findById(updatedTopup.userId);
+    const user = await User.findById(processingTopup.userId);
     if (!user) {
-      logger.warn({ payload, userId: updatedTopup.userId.toString() }, 'Stars payment user not found');
+      processingTopup.status = 'failed';
+      processingTopup.error = 'user_not_found';
+      await processingTopup.save();
+      logger.warn({ payload, userId: processingTopup.userId.toString() }, 'Stars payment user not found');
       return;
     }
 
-    user.stars = (user.stars || 0) + updatedTopup.starsAmount;
-    await user.save();
+    try {
+      if (processingTopup.purpose === 'purchase') {
+        await processStarsItemPurchase(processingTopup, user, payload);
+      } else {
+        user.stars = (user.stars || 0) + processingTopup.starsAmount;
+        await user.save();
+      }
+
+      processingTopup.status = 'paid';
+      processingTopup.paidAt = new Date();
+      processingTopup.error = null;
+      await processingTopup.save();
+    } catch (processingError) {
+      processingTopup.status = 'failed';
+      processingTopup.error = processingError.message;
+      await processingTopup.save();
+      throw processingError;
+    }
 
     logger.info({
       payload,
       userId: user._id.toString(),
-      starsCredited: updatedTopup.starsAmount,
-      totalStars: user.stars
-    }, 'Credited stars after Telegram payment confirmation');
+      purpose: processingTopup.purpose,
+      amountCharged: processingTopup.totalAmount,
+      granted: processingTopup.purchase?.granted || null
+    }, 'Processed Telegram Stars payment confirmation');
   } catch (error) {
     logger.error({ err: sanitizeError(error), payload }, 'Failed to process Telegram stars payment');
   }

@@ -82,7 +82,9 @@ export const userAPI = {
   purchaseItem: (itemId, currency = 'coins', context = {}) => api.post('/user/purchase', { itemId, currency, context }),
   getStarsTopupPackages: () => api.get('/user/stars/topup/packages'),
   createStarsTopupInvoice: (packageId, context = {}) => api.post('/user/stars/topup/invoice', { packageId, context }),
+  createStarsPurchaseInvoice: (itemId, context = {}) => api.post('/user/purchase/stars/invoice', { itemId, context }),
   getStarsTopupStatus: (payload) => api.get('/user/stars/topup/status', { params: { payload } }),
+  cancelStarsPayment: (payload) => api.post('/user/stars/payment/cancel', { payload }),
   getAdminStarsTopups: ({ status = 'all', page = 1, limit = 50 } = {}) =>
     api.get('/user/admin/stars-topups', { params: { status, page, limit } }),
   

@@ -33,7 +33,7 @@ export const buildTelegramStarsInvoicePayload = ({ invoiceLink, invoicePayload, 
   const slug = extractTelegramInvoiceSlug(invoiceLink)
   const title = String(packageInfo?.title || `Stars x${packageInfo?.stars || ''}`).trim()
   const description = String(
-    packageInfo?.description || `Top up ${packageInfo?.stars || ''} Telegram Stars`
+    packageInfo?.description || `Pay ${packageInfo?.stars || ''} Telegram Stars`
   ).trim()
   const amount = Number.parseInt(String(packageInfo?.stars || 0), 10)
 
