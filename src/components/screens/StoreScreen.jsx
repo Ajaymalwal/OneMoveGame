@@ -136,6 +136,21 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
     }
   }
 
+  const updateQuotePricing = (itemId, pricing) => {
+    if (!itemId || !pricing) return
+    setQuotes((prev) => prev.map((quote) => (
+      quote.itemId === itemId
+        ? {
+            ...quote,
+            pricing: {
+              ...quote.pricing,
+              ...pricing
+            }
+          }
+        : quote
+    )))
+  }
+
   const handleCheckPendingTopup = async () => {
     if (!pendingTopup?.payload || checkingPending) return
     setCheckingPending(true)
@@ -181,12 +196,19 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
 
     setBuyingItemId(itemId)
     try {
-      const invoiceResponse = await userAPI.createStarsPurchaseInvoice(itemId, { source: 'store' })
+      const invoiceResponse = await userAPI.createStarsPurchaseInvoice(itemId, selectedPrice, { source: 'store' })
 
       const invoiceLink = invoiceResponse?.data?.invoiceLink
       const payload = invoiceResponse?.data?.payload
       if (!invoiceLink || !payload) {
         throw new Error('Invalid invoice response')
+      }
+
+      const invoiceStars = Number(invoiceResponse?.data?.pricing?.stars || invoiceResponse?.data?.package?.stars || 0)
+      if (invoiceStars !== selectedPrice) {
+        updateQuotePricing(itemId, invoiceResponse?.data?.pricing)
+        alert('Stars price updated. Please try again.')
+        return
       }
 
       const packageInfo = invoiceResponse?.data?.package || {
@@ -247,6 +269,12 @@ const StoreScreen = ({ onBack, onBalancesUpdate }) => {
 
       await fetchQuotes()
     } catch (error) {
+      if (error?.response?.status === 409) {
+        updateQuotePricing(itemId, error.response?.data?.pricing)
+        alert('Stars price updated. Please try again.')
+        return
+      }
+
       const message = error?.response?.data?.message || error?.message || 'Failed to buy stars'
       alert(message)
     } finally {

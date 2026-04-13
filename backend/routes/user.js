@@ -439,14 +439,81 @@ router.get('/stars/topup/packages', protect, async (req, res) => {
 router.post('/stars/topup/invoice', protect, async (req, res) => {
   try {
     const { packageId, context = {} } = req.body || {};
+    const contextItemId = typeof context?.itemId === 'string' ? context.itemId : null;
+    const user = await User.findById(req.user._id).select('_id telegramId economyStats');
+    if (!user?.telegramId) {
+      return res.status(400).json({ message: 'Telegram account is required for Stars purchase' });
+    }
+
+    if (contextItemId) {
+      const item = ECONOMY_ITEMS[contextItemId];
+      if (!item) {
+        return res.status(400).json({ message: 'Invalid itemId for Stars purchase' });
+      }
+
+      resetDailyEconomyStats(user);
+      const count = getNumber(user.economyStats?.[item.counterKey], 0);
+      const perDayLimit = item.limits?.perDay || 0;
+      if (perDayLimit > 0 && count >= perDayLimit) {
+        return res.status(400).json({ message: 'Daily limit reached for this item' });
+      }
+
+      const pricing = computeItemPricing(item, count);
+      const title = item.title;
+      const description = `Buy ${item.title} in One Move Game`;
+      const payload = `stars_purchase:${user.telegramId}:${item.id}:${Date.now()}:${crypto.randomUUID()}`;
+      const invoiceLink = await createStarsInvoiceLink({
+        title,
+        description,
+        payload,
+        amountStars: pricing.stars
+      });
+
+      await StarsTopup.create({
+        userId: user._id,
+        telegramId: String(user.telegramId),
+        packageId: item.id,
+        starsAmount: pricing.stars,
+        totalAmount: pricing.stars,
+        currency: 'XTR',
+        payload,
+        invoiceLink,
+        status: 'pending',
+        purpose: 'purchase',
+        context: {
+          source: typeof context?.source === 'string' ? context.source : 'store',
+          itemId: item.id,
+          missingStars: null
+        },
+        purchase: {
+          itemId: item.id,
+          pricing: {
+            coins: pricing.coins,
+            stars: pricing.stars,
+            ton: pricing.ton,
+            multiplier: pricing.multiplier
+          }
+        }
+      });
+
+      return res.json({
+        success: true,
+        payload,
+        package: {
+          id: item.id,
+          stars: pricing.stars,
+          title,
+          description
+        },
+        pricing,
+        currency: 'XTR',
+        invoiceLink
+      });
+    }
+
     const selectedPackage = findStarsTopupPackage(packageId);
     if (!selectedPackage) {
       return res.status(400).json({ message: 'Invalid stars package' });
-    }
-
-    const user = await User.findById(req.user._id).select('_id telegramId');
-    if (!user?.telegramId) {
-      return res.status(400).json({ message: 'Telegram account is required for Stars purchase' });
     }
 
     const payload = `stars_topup:${user.telegramId}:${Date.now()}:${crypto.randomUUID()}`;
@@ -495,7 +562,7 @@ router.post('/stars/topup/invoice', protect, async (req, res) => {
  */
 router.post('/purchase/stars/invoice', protect, async (req, res) => {
   try {
-    const { itemId, context = {} } = req.body || {};
+    const { itemId, expectedStars, context = {} } = req.body || {};
     const item = ECONOMY_ITEMS[itemId];
 
     if (!item) {
@@ -525,6 +592,21 @@ router.post('/purchase/stars/invoice', protect, async (req, res) => {
     }
 
     const pricing = computeItemPricing(item, count);
+    const displayedStars = Number.parseInt(String(expectedStars), 10);
+    if (!Number.isFinite(displayedStars) || displayedStars < 1) {
+      return res.status(400).json({ message: 'Displayed Stars price is required' });
+    }
+
+    if (displayedStars !== pricing.stars) {
+      return res.status(409).json({
+        message: 'Stars price changed',
+        itemId: item.id,
+        pricing,
+        expectedStars: displayedStars,
+        actualStars: pricing.stars
+      });
+    }
+
     const title = item.title;
     const description = `Buy ${item.title} in One Move Game`;
     const payload = `stars_purchase:${user.telegramId}:${item.id}:${Date.now()}:${crypto.randomUUID()}`;
