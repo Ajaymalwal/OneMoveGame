@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { configAPI, leaderboardAPI } from '../../services/api'
-import { getCachedUserData, getPendingDailyCoins } from '../../utils/persistence'
+import { getCachedUserData, getPendingDailyCoins, getScopedStorageKey } from '../../utils/persistence'
 import TonIcon from '../TonIcon'
 
 const LEADERBOARD_TAB_CACHE_KEY = 'leaderboardTabCacheV1'
@@ -8,7 +8,7 @@ const LEADERBOARD_TAB_CACHE_TTL_MS = 30 * 1000
 
 const getCachedLeaderboardTab = (tab) => {
   try {
-    const raw = localStorage.getItem(LEADERBOARD_TAB_CACHE_KEY)
+    const raw = localStorage.getItem(getScopedStorageKey(LEADERBOARD_TAB_CACHE_KEY))
     if (!raw) return null
     const parsed = JSON.parse(raw)
     const cached = parsed?.[tab]
@@ -26,13 +26,14 @@ const getCachedLeaderboardTab = (tab) => {
 
 const setCachedLeaderboardTab = (tab, payload) => {
   try {
-    const raw = localStorage.getItem(LEADERBOARD_TAB_CACHE_KEY)
+    const storageKey = getScopedStorageKey(LEADERBOARD_TAB_CACHE_KEY)
+    const raw = localStorage.getItem(storageKey)
     const parsed = raw ? JSON.parse(raw) : {}
     parsed[tab] = {
       ...payload,
       timestamp: Date.now()
     }
-    localStorage.setItem(LEADERBOARD_TAB_CACHE_KEY, JSON.stringify(parsed))
+    localStorage.setItem(storageKey, JSON.stringify(parsed))
   } catch (error) {
     console.warn('Leaderboard tab cache write failed:', error)
   }

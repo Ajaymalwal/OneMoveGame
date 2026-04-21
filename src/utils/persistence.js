@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   USER: 'user',
   USER_SESSION: 'user_session',
   TOKEN: 'token',
+  AUTH_TELEGRAM_ID: 'authTelegramId',
   GAME_STATE: 'gameState',
   PUZZLE_CACHE: 'puzzleCache',
   LEADERBOARD_CACHE: 'leaderboardCache',
@@ -18,12 +19,153 @@ const STORAGE_KEYS = {
   CACHE_TIMESTAMP: 'cacheTimestamp'
 };
 
+const ACCOUNT_SCOPED_KEYS = [
+  STORAGE_KEYS.GAME_STATE,
+  STORAGE_KEYS.PUZZLE_CACHE,
+  STORAGE_KEYS.LEADERBOARD_CACHE,
+  STORAGE_KEYS.DAILY_PUZZLE_CACHE,
+  STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS,
+  STORAGE_KEYS.LOCAL_GAME_STATS,
+  STORAGE_KEYS.PENDING_DAILY_COINS,
+  'dailyPuzzleStatus',
+  'dailyPuzzleScreenCacheV1',
+  'leaderboardTabCacheV1',
+  'tasksScreenCacheV1',
+  'storePendingStarsTopupV1',
+  'retryCooldownByLevel'
+];
+
 const CACHE_DURATION = {
   USER: 24 * 60 * 60 * 1000, // 24 hours
   PUZZLE: 7 * 24 * 60 * 60 * 1000, // 7 days
   LEADERBOARD: 60 * 60 * 1000, // 1 hour
   DAILY_PUZZLE: 24 * 60 * 60 * 1000, // 24 hours
   GAME_STATE: 60 * 60 * 1000 // 1 hour
+};
+
+const normalizeTelegramId = (telegramId) => {
+  if (telegramId === null || telegramId === undefined || telegramId === '') {
+    return null;
+  }
+
+  return String(telegramId);
+};
+
+export const getStoredAuthTelegramId = () => {
+  try {
+    return normalizeTelegramId(localStorage.getItem(STORAGE_KEYS.AUTH_TELEGRAM_ID));
+  } catch (error) {
+    console.error('Error reading auth telegram ID:', error);
+  }
+  return null;
+};
+
+export const getAuthToken = () => {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.TOKEN);
+  } catch (error) {
+    console.error('Error reading auth token:', error);
+  }
+  return null;
+};
+
+export const getScopedStorageKey = (baseKey, telegramId = getStoredAuthTelegramId()) => {
+  const normalizedTelegramId = normalizeTelegramId(telegramId);
+  return normalizedTelegramId ? `${baseKey}::${normalizedTelegramId}` : baseKey;
+};
+
+const removeMatchingStorageKeys = (storage, matcher) => {
+  try {
+    const keys = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key && matcher(key)) {
+        keys.push(key);
+      }
+    }
+    keys.forEach((key) => storage.removeItem(key));
+  } catch (error) {
+    console.error('Error removing matching storage keys:', error);
+  }
+};
+
+export const clearScopedAccountCache = () => {
+  const matchesAccountScopedKey = (key) =>
+    ACCOUNT_SCOPED_KEYS.some((baseKey) => key === baseKey || key.startsWith(`${baseKey}::`));
+
+  removeMatchingStorageKeys(localStorage, matchesAccountScopedKey);
+};
+
+export const clearAuthSession = () => {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.TOKEN);
+    localStorage.removeItem(STORAGE_KEYS.USER);
+    localStorage.removeItem(STORAGE_KEYS.AUTH_TELEGRAM_ID);
+    sessionStorage.removeItem(STORAGE_KEYS.USER_SESSION);
+    clearScopedAccountCache();
+  } catch (error) {
+    console.error('Error clearing auth session:', error);
+  }
+};
+
+export const resetClientSessionForTelegramAccount = (telegramId) => {
+  const normalizedTelegramId = normalizeTelegramId(telegramId);
+
+  if (!normalizedTelegramId) {
+    return false;
+  }
+
+  const storedTelegramId = getStoredAuthTelegramId();
+  const cachedUser = getCachedUserData();
+  const cachedTelegramId = normalizeTelegramId(cachedUser?.telegramId);
+
+  const shouldReset =
+    (storedTelegramId && storedTelegramId !== normalizedTelegramId) ||
+    (!storedTelegramId && cachedTelegramId && cachedTelegramId !== normalizedTelegramId);
+
+  if (shouldReset) {
+    clearAuthSession();
+    return true;
+  }
+
+  return false;
+};
+
+export const persistAuthSession = (token, userData) => {
+  const nextTelegramId = normalizeTelegramId(userData?.telegramId);
+  const storedTelegramId = getStoredAuthTelegramId();
+
+  if (storedTelegramId && nextTelegramId && storedTelegramId !== nextTelegramId) {
+    clearAuthSession();
+  }
+
+  try {
+    if (token) {
+      localStorage.setItem(STORAGE_KEYS.TOKEN, token);
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.TOKEN);
+    }
+
+    if (nextTelegramId) {
+      localStorage.setItem(STORAGE_KEYS.AUTH_TELEGRAM_ID, nextTelegramId);
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.AUTH_TELEGRAM_ID);
+    }
+  } catch (error) {
+    console.error('Error persisting auth session:', error);
+  }
+
+  if (userData) {
+    saveUserData(userData);
+    saveUserSession(userData);
+  } else {
+    try {
+      localStorage.removeItem(STORAGE_KEYS.USER);
+      sessionStorage.removeItem(STORAGE_KEYS.USER_SESSION);
+    } catch (error) {
+      console.error('Error clearing persisted user data:', error);
+    }
+  }
 };
 
 /**
@@ -108,7 +250,7 @@ export const cacheGameState = (gameState) => {
       data: gameState,
       timestamp: Date.now()
     };
-    localStorage.setItem(STORAGE_KEYS.GAME_STATE, JSON.stringify(cacheData));
+    localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.GAME_STATE), JSON.stringify(cacheData));
   } catch (error) {
     console.error('Error caching game state:', error);
   }
@@ -119,7 +261,7 @@ export const cacheGameState = (gameState) => {
  */
 export const getCachedGameState = () => {
   try {
-    const data = localStorage.getItem(STORAGE_KEYS.GAME_STATE);
+    const data = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.GAME_STATE));
     if (data) {
       const cacheData = JSON.parse(data);
       // Check if cache is still valid
@@ -139,7 +281,8 @@ export const getCachedGameState = () => {
 export const cachePuzzle = (level, puzzle) => {
   try {
     let cache = {};
-    const existing = localStorage.getItem(STORAGE_KEYS.PUZZLE_CACHE);
+    const storageKey = getScopedStorageKey(STORAGE_KEYS.PUZZLE_CACHE);
+    const existing = localStorage.getItem(storageKey);
     
     if (existing) {
       const parsed = JSON.parse(existing);
@@ -153,7 +296,7 @@ export const cachePuzzle = (level, puzzle) => {
       timestamp: Date.now()
     };
     
-    localStorage.setItem(STORAGE_KEYS.PUZZLE_CACHE, JSON.stringify(cacheData));
+    localStorage.setItem(storageKey, JSON.stringify(cacheData));
   } catch (error) {
     console.error('Error caching puzzle:', error);
   }
@@ -164,7 +307,7 @@ export const cachePuzzle = (level, puzzle) => {
  */
 export const getCachedPuzzle = (level) => {
   try {
-    const data = localStorage.getItem(STORAGE_KEYS.PUZZLE_CACHE);
+    const data = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.PUZZLE_CACHE));
     if (data) {
       const cacheData = JSON.parse(data);
       
@@ -189,7 +332,7 @@ export const cacheLeaderboard = (date, leaderboard) => {
       date: date,
       timestamp: Date.now()
     };
-    localStorage.setItem(STORAGE_KEYS.LEADERBOARD_CACHE, JSON.stringify(cacheData));
+    localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.LEADERBOARD_CACHE), JSON.stringify(cacheData));
   } catch (error) {
     console.error('Error caching leaderboard:', error);
   }
@@ -200,7 +343,7 @@ export const cacheLeaderboard = (date, leaderboard) => {
  */
 export const getCachedLeaderboard = (date) => {
   try {
-    const data = localStorage.getItem(STORAGE_KEYS.LEADERBOARD_CACHE);
+    const data = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.LEADERBOARD_CACHE));
     if (data) {
       const cacheData = JSON.parse(data);
       
@@ -226,7 +369,7 @@ export const cacheDailyPuzzle = (puzzle) => {
       date: new Date().toISOString().split('T')[0],
       timestamp: Date.now()
     };
-    localStorage.setItem(STORAGE_KEYS.DAILY_PUZZLE_CACHE, JSON.stringify(cacheData));
+    localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.DAILY_PUZZLE_CACHE), JSON.stringify(cacheData));
   } catch (error) {
     console.error('Error caching daily puzzle:', error);
   }
@@ -237,7 +380,7 @@ export const cacheDailyPuzzle = (puzzle) => {
  */
 export const getCachedDailyPuzzle = () => {
   try {
-    const data = localStorage.getItem(STORAGE_KEYS.DAILY_PUZZLE_CACHE);
+    const data = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.DAILY_PUZZLE_CACHE));
     if (data) {
       const cacheData = JSON.parse(data);
       const today = new Date().toISOString().split('T')[0];
@@ -281,7 +424,7 @@ export const updateCachedUserStats = (updates) => {
  */
 export const clearAllCache = () => {
   try {
-    const keysToKeep = [STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER];
+    const keysToKeep = [STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER, STORAGE_KEYS.AUTH_TELEGRAM_ID];
     
     for (const key of Object.values(STORAGE_KEYS)) {
       if (!keysToKeep.includes(key)) {
@@ -334,7 +477,8 @@ export const getCacheStats = () => {
  */
 export const queueOfflineGameCompletion = (payload) => {
   try {
-    const existing = localStorage.getItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    const storageKey = getScopedStorageKey(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    const existing = localStorage.getItem(storageKey);
     const queue = existing ? JSON.parse(existing) : [];
     const entry = {
       id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
@@ -342,7 +486,7 @@ export const queueOfflineGameCompletion = (payload) => {
       payload
     };
     queue.push(entry);
-    localStorage.setItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS, JSON.stringify(queue));
+    localStorage.setItem(storageKey, JSON.stringify(queue));
     return entry;
   } catch (error) {
     console.error('Error queueing offline game completion:', error);
@@ -355,7 +499,7 @@ export const queueOfflineGameCompletion = (payload) => {
  */
 export const getOfflineGameCompletions = () => {
   try {
-    const existing = localStorage.getItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    const existing = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS));
     return existing ? JSON.parse(existing) : [];
   } catch (error) {
     console.error('Error reading offline game completions:', error);
@@ -368,10 +512,11 @@ export const getOfflineGameCompletions = () => {
  */
 export const removeOfflineGameCompletion = (id) => {
   try {
-    const existing = localStorage.getItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    const storageKey = getScopedStorageKey(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS);
+    const existing = localStorage.getItem(storageKey);
     const queue = existing ? JSON.parse(existing) : [];
     const nextQueue = queue.filter(entry => entry.id !== id);
-    localStorage.setItem(STORAGE_KEYS.OFFLINE_GAME_COMPLETIONS, JSON.stringify(nextQueue));
+    localStorage.setItem(storageKey, JSON.stringify(nextQueue));
   } catch (error) {
     console.error('Error removing offline game completion:', error);
   }
@@ -381,7 +526,7 @@ const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
 export const getLocalGameStats = () => {
   try {
-    const existing = localStorage.getItem(STORAGE_KEYS.LOCAL_GAME_STATS);
+    const existing = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.LOCAL_GAME_STATS));
     return existing ? JSON.parse(existing) : { totalGames: 0, wins: 0 };
   } catch (error) {
     console.error('Error reading local game stats:', error);
@@ -396,7 +541,7 @@ export const updateLocalGameStats = ({ gamesDelta = 0, winsDelta = 0 } = {}) => 
       totalGames: Math.max(0, (current.totalGames || 0) + gamesDelta),
       wins: Math.max(0, (current.wins || 0) + winsDelta)
     };
-    localStorage.setItem(STORAGE_KEYS.LOCAL_GAME_STATS, JSON.stringify(next));
+    localStorage.setItem(getScopedStorageKey(STORAGE_KEYS.LOCAL_GAME_STATS), JSON.stringify(next));
     return next;
   } catch (error) {
     console.error('Error updating local game stats:', error);
@@ -406,7 +551,7 @@ export const updateLocalGameStats = ({ gamesDelta = 0, winsDelta = 0 } = {}) => 
 
 export const getPendingDailyCoins = (dateKey = getUtcDateKey()) => {
   try {
-    const existing = localStorage.getItem(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const existing = localStorage.getItem(getScopedStorageKey(STORAGE_KEYS.PENDING_DAILY_COINS));
     const map = existing ? JSON.parse(existing) : {};
     return Math.max(0, Number(map[dateKey] || 0));
   } catch (error) {
@@ -417,11 +562,12 @@ export const getPendingDailyCoins = (dateKey = getUtcDateKey()) => {
 
 export const incrementPendingDailyCoins = (dateKey = getUtcDateKey()) => {
   try {
-    const existing = localStorage.getItem(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const storageKey = getScopedStorageKey(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const existing = localStorage.getItem(storageKey);
     const map = existing ? JSON.parse(existing) : {};
     const next = Math.max(0, Number(map[dateKey] || 0) + 1);
     map[dateKey] = next;
-    localStorage.setItem(STORAGE_KEYS.PENDING_DAILY_COINS, JSON.stringify(map));
+    localStorage.setItem(storageKey, JSON.stringify(map));
     return next;
   } catch (error) {
     console.error('Error incrementing pending daily coins:', error);
@@ -431,7 +577,8 @@ export const incrementPendingDailyCoins = (dateKey = getUtcDateKey()) => {
 
 export const decrementPendingDailyCoins = (dateKey = getUtcDateKey(), amount = 1) => {
   try {
-    const existing = localStorage.getItem(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const storageKey = getScopedStorageKey(STORAGE_KEYS.PENDING_DAILY_COINS);
+    const existing = localStorage.getItem(storageKey);
     const map = existing ? JSON.parse(existing) : {};
     const current = Number(map[dateKey] || 0);
     const next = Math.max(0, current - Math.max(1, amount));
@@ -440,7 +587,7 @@ export const decrementPendingDailyCoins = (dateKey = getUtcDateKey(), amount = 1
     } else {
       map[dateKey] = next;
     }
-    localStorage.setItem(STORAGE_KEYS.PENDING_DAILY_COINS, JSON.stringify(map));
+    localStorage.setItem(storageKey, JSON.stringify(map));
     return next;
   } catch (error) {
     console.error('Error decrementing pending daily coins:', error);

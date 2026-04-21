@@ -17,6 +17,7 @@ import {
   rotateColDown,
   checkWinCondition
 } from '../../utils/gameLogic';
+import { getScopedStorageKey } from '../../utils/persistence';
 import { showInterstitialAd } from '../../services/ads';
 import { dailyPuzzleAPI, userAPI } from '../../services/api';
 
@@ -26,7 +27,7 @@ const getTodayKey = () => new Date().toISOString().slice(0, 10);
 
 const getCachedDailyPuzzleScreen = () => {
   try {
-    const raw = localStorage.getItem(DAILY_PUZZLE_SCREEN_CACHE_KEY);
+    const raw = localStorage.getItem(getScopedStorageKey(DAILY_PUZZLE_SCREEN_CACHE_KEY));
     if (!raw) return null;
     const cached = JSON.parse(raw);
     if (cached?.date !== getTodayKey()) return null;
@@ -39,7 +40,7 @@ const getCachedDailyPuzzleScreen = () => {
 
 const setCachedDailyPuzzleScreen = (payload) => {
   try {
-    localStorage.setItem(DAILY_PUZZLE_SCREEN_CACHE_KEY, JSON.stringify({
+    localStorage.setItem(getScopedStorageKey(DAILY_PUZZLE_SCREEN_CACHE_KEY), JSON.stringify({
       ...payload,
       date: getTodayKey(),
       savedAt: Date.now()
@@ -420,7 +421,7 @@ const DailyPuzzleScreen = ({ onBack, onWin, onLose, coins, onCoinsChange, config
   };
 
   const handleDevReset = () => {
-    localStorage.removeItem('dailyPuzzleStatus');
+    localStorage.removeItem(getScopedStorageKey('dailyPuzzleStatus'));
     const dailyPuzzle = generateDailyPuzzle();
     setPuzzle(dailyPuzzle);
     setGrid(dailyPuzzle.grid);

@@ -16,7 +16,12 @@ import OnboardingTour from './components/OnboardingTour'
 import BottomNav from './components/BottomNav'
 import { generatePuzzle } from './utils/gameLogic'
 import {
+  clearAuthSession,
+  getAuthToken,
   getCachedUserData,
+  getScopedStorageKey,
+  persistAuthSession,
+  resetClientSessionForTelegramAccount,
   saveUserData,
   updateCachedUserStats,
   queueOfflineGameCompletion,
@@ -30,6 +35,8 @@ import { configAPI, gameAPI, userAPI } from './services/api'
 import { showInterstitialAd } from './services/ads'
 import { initAnalytics, setAnalyticsUser, trackEvent, trackScreen } from './services/analytics'
 import {
+  getTelegramUserId,
+  isInTelegramContext,
   getTelegramStartParam,
   onTelegramBackButtonClick,
   setTelegramBackButtonVisible
@@ -68,7 +75,7 @@ const App = () => {
   const retryWaitStepSeconds = 15
   const retryWaitResetMs = 10 * 60 * 1000
   const retryStateResetMs = 24 * 60 * 60 * 1000
-  const retryStateKey = 'retryCooldownByLevel'
+  const retryStateKeyBase = 'retryCooldownByLevel'
 
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [user, setUser] = useState(null)
@@ -163,9 +170,15 @@ const App = () => {
   }, [currentScreen, currentTab])
 
   useEffect(() => {
+    const retryStateKey = getScopedStorageKey(retryStateKeyBase)
+
     try {
       const raw = localStorage.getItem(retryStateKey)
-      if (!raw) return
+      if (!raw) {
+        retryCooldownRef.current = {}
+        setRetryCooldownByLevel({})
+        return
+      }
       const stored = JSON.parse(raw)
       const now = Date.now()
       const nextMap = Object.entries(stored || {}).reduce((acc, [levelKey, entry]) => {
@@ -187,8 +200,10 @@ const App = () => {
       setRetryCooldownByLevel(nextMap)
     } catch (error) {
       console.error('Failed to restore retry cooldown state:', error)
+      retryCooldownRef.current = {}
+      setRetryCooldownByLevel({})
     }
-  }, [])
+  }, [retryStateKeyBase, user?.telegramId, isAuthenticated])
 
   useEffect(() => {
     retryCooldownRef.current = retryCooldownByLevel
@@ -220,10 +235,20 @@ const App = () => {
     }
 
     const initializeApp = async () => {
-      const token = localStorage.getItem('token')
+      const telegramContext = isInTelegramContext()
+      const currentTelegramId = telegramContext ? String(getTelegramUserId() || '') : null
+      const resetForAccountSwitch = telegramContext
+        ? resetClientSessionForTelegramAccount(currentTelegramId)
+        : false
+      const token = telegramContext ? null : getAuthToken()
       const cachedUser = token ? getCachedUserData() : null
 
       try {
+        if (resetForAccountSwitch) {
+          retryCooldownRef.current = {}
+          setRetryCooldownByLevel({})
+        }
+
         if (token && cachedUser) {
           if (!cachedUser.onboardingCompleted) {
             setShowOnboarding(true)
@@ -274,6 +299,8 @@ const App = () => {
             await Promise.allSettled([configPromise, profilePromise])
             if (!cancelled) setLoading(false)
           }
+        } else if (telegramContext && !cancelled) {
+          setLoading(false)
         }
       } catch (error) {
         console.error('Error initializing app:', error)
@@ -458,8 +485,7 @@ const App = () => {
   const handleLoginSuccess = (userData) => {
     const shouldForcePreview = typeof window !== 'undefined' && sessionStorage.getItem('devForceOnboardingPreview') === '1'
 
-    // Save user data locally
-    saveUserData(userData)
+    persistAuthSession(getAuthToken(), userData)
     setUser(userData)
     setIsAuthenticated(true)
     if (userData?.telegramId) {
@@ -488,13 +514,13 @@ const App = () => {
   }
 
   const handleLogout = () => {
-    localStorage.removeItem('token')
-    localStorage.removeItem('user')
-    sessionStorage.removeItem('user')
+    clearAuthSession()
     setUser(null)
     setIsAuthenticated(false)
     setCurrentScreen('home')
     setCurrentTab('home')
+    retryCooldownRef.current = {}
+    setRetryCooldownByLevel({})
   }
 
   const showLevelSelect = () => {
@@ -557,7 +583,7 @@ const App = () => {
     setActiveRetryLevel(level)
 
     try {
-      localStorage.setItem(retryStateKey, JSON.stringify(nextMap))
+      localStorage.setItem(getScopedStorageKey(retryStateKeyBase), JSON.stringify(nextMap))
     } catch (error) {
       console.error('Failed to persist retry cooldown state:', error)
     }
@@ -577,7 +603,7 @@ const App = () => {
     }
 
     try {
-      localStorage.setItem(retryStateKey, JSON.stringify(nextMap))
+      localStorage.setItem(getScopedStorageKey(retryStateKeyBase), JSON.stringify(nextMap))
     } catch (error) {
       console.error('Failed to persist retry cooldown state:', error)
     }

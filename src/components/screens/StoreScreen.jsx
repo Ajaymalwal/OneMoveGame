@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { userAPI } from '../../services/api'
 import { openTelegramInvoice } from '../../services/telegram'
+import { getScopedStorageKey } from '../../utils/persistence'
 import {
   buildTelegramStarsInvoicePayload,
   registerTelegramInvoice
@@ -26,7 +27,7 @@ const PENDING_TOPUP_STORAGE_KEY = 'storePendingStarsTopupV1'
 
 const readPendingTopup = () => {
   try {
-    const raw = localStorage.getItem(PENDING_TOPUP_STORAGE_KEY)
+    const raw = localStorage.getItem(getScopedStorageKey(PENDING_TOPUP_STORAGE_KEY))
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (!parsed?.payload) return null
@@ -38,11 +39,12 @@ const readPendingTopup = () => {
 
 const savePendingTopup = (value) => {
   try {
+    const storageKey = getScopedStorageKey(PENDING_TOPUP_STORAGE_KEY)
     if (!value) {
-      localStorage.removeItem(PENDING_TOPUP_STORAGE_KEY)
+      localStorage.removeItem(storageKey)
       return
     }
-    localStorage.setItem(PENDING_TOPUP_STORAGE_KEY, JSON.stringify(value))
+    localStorage.setItem(storageKey, JSON.stringify(value))
   } catch {
     // ignore storage errors in UI flow
   }

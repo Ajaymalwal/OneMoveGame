@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { userAPI } from '../../services/api'
 import { showRewardedAd } from '../../services/ads'
 import { shareTextWithApps } from '../../services/telegram'
+import { getScopedStorageKey } from '../../utils/persistence'
 import TonIcon from '../TonIcon'
 
 const TASKS_SCREEN_CACHE_KEY = 'tasksScreenCacheV1'
@@ -9,7 +10,7 @@ const TASKS_SCREEN_CACHE_TTL_MS = 60 * 1000
 
 const getCachedTasksScreen = () => {
   try {
-    const raw = localStorage.getItem(TASKS_SCREEN_CACHE_KEY)
+    const raw = localStorage.getItem(getScopedStorageKey(TASKS_SCREEN_CACHE_KEY))
     if (!raw) return null
     const cached = JSON.parse(raw)
     if (!cached?.savedAt) return null
@@ -23,7 +24,7 @@ const getCachedTasksScreen = () => {
 
 const setCachedTasksScreen = ({ tasks, completedCount, adTaskInfo, dailyActiveInfo, referralRewards }) => {
   try {
-    localStorage.setItem(TASKS_SCREEN_CACHE_KEY, JSON.stringify({
+    localStorage.setItem(getScopedStorageKey(TASKS_SCREEN_CACHE_KEY), JSON.stringify({
       tasks,
       completedCount,
       adTaskInfo,

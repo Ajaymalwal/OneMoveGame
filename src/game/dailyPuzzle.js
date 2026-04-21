@@ -17,6 +17,7 @@
  */
 
 import { generatePuzzle, validatePuzzle } from '../utils/gameLogic.js';
+import { getScopedStorageKey } from '../utils/persistence.js';
 
 /**
  * @typedef {Object} DailyPuzzle
@@ -299,7 +300,7 @@ function getFallbackPuzzle(date) {
  */
 export function getDailyPuzzleStatus() {
   const today = getTodayDate();
-  const storedStatus = localStorage.getItem('dailyPuzzleStatus');
+  const storedStatus = localStorage.getItem(getScopedStorageKey('dailyPuzzleStatus'));
   
   if (!storedStatus) {
     return {
@@ -336,7 +337,7 @@ export function updateDailyPuzzleStatus(solved, timeToSolve) {
     timeToSolve
   };
   
-  localStorage.setItem('dailyPuzzleStatus', JSON.stringify(status));
+  localStorage.setItem(getScopedStorageKey('dailyPuzzleStatus'), JSON.stringify(status));
 }
 
 /**

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react'
 import { authAPI } from '../../services/api'
+import { persistAuthSession } from '../../utils/persistence'
 import { 
   getTelegramInitData, 
   isInTelegramContext, 
-  getTelegramUserData,
   expandTelegramWebApp,
   initTelegramWebApp 
 } from '../../services/telegram'
@@ -46,30 +46,8 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
       
       if (response.data.success) {
         const { token, user } = response.data
-        
-        // Store token securely
-        localStorage.setItem('token', token)
-        
-        // Store minimal user data in localStorage for quick access
-        localStorage.setItem('user', JSON.stringify({
-          _id: user._id,
-          telegramId: user.telegramId,
-          telegramUsername: user.telegramUsername,
-          telegramFirstName: user.telegramFirstName,
-          telegramPhotoUrl: user.telegramPhotoUrl,
-          username: user.username,
-          coins: user.coins,
-          tickets: user.tickets,
-          stars: user.stars,
-          tonBalance: user.tonBalance,
-          tonPending: user.tonPending,
-          tonWalletAddress: user.tonWalletAddress,
-          currentLevel: user.currentLevel,
-          completedLevels: user.completedLevels
-        }))
-        
-        // Store full user data in sessionStorage (temporary)
-        sessionStorage.setItem('user', JSON.stringify(user))
+
+        persistAuthSession(token, user)
         
         console.log('✅ Authenticated as', user.telegramFirstName)
         
@@ -131,22 +109,8 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
       
       if (response.data.success) {
         const { token, user } = response.data
-        
-        localStorage.setItem('token', token)
-        localStorage.setItem('user', JSON.stringify({
-          _id: user._id,
-          telegramId: user.telegramId,
-          telegramUsername: user.telegramUsername,
-          telegramFirstName: user.telegramFirstName,
-          telegramPhotoUrl: user.telegramPhotoUrl,
-          username: user.username,
-          coins: user.coins,
-          tickets: user.tickets,
-          stars: user.stars,
-          currentLevel: user.currentLevel,
-          completedLevels: user.completedLevels
-        }))
-        sessionStorage.setItem('user', JSON.stringify(user))
+
+        persistAuthSession(token, user)
         
         console.log('✅ Authenticated with test data as', user.telegramFirstName)
         
