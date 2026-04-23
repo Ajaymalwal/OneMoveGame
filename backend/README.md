@@ -124,9 +124,46 @@ Admin Telegram IDs are configured with `TELEGRAM_ADMIN_IDS` (comma-separated IDs
 - `/payouts [pending|paid|failed|manual|all]` - View payout records
 - `/process [limit]` - Process payouts from `pending`, `failed`, and `manual` states
 - `/requeue [failed|manual|all] [limit]` - Move selected payouts back to `pending` and reset attempts
+- `/taskcreate` or `/addtask` `key=value ...` - Create a task directly from Telegram
+- `/taskmanage` or `/taskadmin` - List, edit, disable, or enable tasks
 - `/precheck` - Check TON payout readiness (wallet state, balance, config)
 - `/stats` - View payout and user counters
 - `/brodcast <message>` - Broadcast message to all users with saved Telegram chat IDs
+
+### Task Creation Command
+
+Use key=value pairs. Wrap values with spaces in quotes.
+
+Examples:
+
+```text
+/taskcreate title="Join Telegram" type=channel reward=50 channel=one_move_game order=1
+/addtask title="Join Telegram" type=channel reward=50 channel=one_move_game order=1
+/taskcreate title="Open partner app" type=miniapp reward=40 miniapp=https://example.com/app
+/taskcreate title="Watch trailer" type=video reward=25 video=https://youtu.be/example
+```
+
+Aliases supported by the bot:
+- `channel` -> `channelUsername`
+- `group` -> `groupUsername`
+- `miniapp` -> `miniappUrl`
+- `video` -> `videoUrl`
+- `active` -> `isActive`
+
+### Task Management Command
+
+Manage existing tasks from Telegram:
+
+```text
+/taskmanage list all 20
+/taskmanage edit 6800abc123 title="New title" reward=75 order=2
+/taskmanage edit 6800abc123 type=channel channel=one_move_game
+/taskmanage disable 6800abc123
+/taskmanage enable 6800abc123
+```
+
+Aliases:
+- `/taskadmin` works the same as `/taskmanage`
 
 ### Payout Processing Behavior
 

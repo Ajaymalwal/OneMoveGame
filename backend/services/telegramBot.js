@@ -1,5 +1,6 @@
 import TelegramBot from 'node-telegram-bot-api';
 import User from '../models/User.js';
+import Task from '../models/Task.js';
 import TonPayout from '../models/TonPayout.js';
 import StarsTopup from '../models/StarsTopup.js';
 import EconomyTransaction from '../models/EconomyTransaction.js';
@@ -28,6 +29,7 @@ let bot = null;
 const lastAlertAt = new Map();
 let dailyBroadcastTimer = null;
 let dailyBroadcastSchedulerStarted = false;
+const BOT_TASK_TYPES = new Set(['channel', 'group', 'miniapp', 'video', 'custom']);
 
 const getTonPayoutMode = () => process.env.TON_PAYOUT_MODE || 'manual';
 const getTonPayoutMaxAttempts = () => {
@@ -177,6 +179,262 @@ const broadcastToUsers = async (message) => {
 const isAdmin = (telegramId) => {
   const adminIds = (process.env.TELEGRAM_ADMIN_IDS || '').split(',').map(id => id.trim());
   return adminIds.includes(String(telegramId));
+};
+
+const parseKeyValueArgs = (input) => {
+  const text = String(input || '').trim();
+  const pairs = {};
+  const pattern = /([a-zA-Z][a-zA-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|(\S+))/g;
+  let match;
+  let matchedLength = 0;
+
+  while ((match = pattern.exec(text)) !== null) {
+    const [, key, doubleQuoted, singleQuoted, raw] = match;
+    pairs[key] = doubleQuoted ?? singleQuoted ?? raw ?? '';
+    matchedLength += match[0].length;
+  }
+
+  const unmatched = text.replace(pattern, '').trim();
+
+  return {
+    pairs,
+    hasPairs: matchedLength > 0,
+    hasUnmatchedText: unmatched.length > 0
+  };
+};
+
+const parseBooleanFlag = (value) => {
+  if (value === undefined) return undefined;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'y', 'on'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'n', 'off'].includes(normalized)) return false;
+  return null;
+};
+
+const isHttpUrl = (value) => /^https?:\/\//i.test(String(value || '').trim());
+
+const getTaskCreateUsage = () =>
+  `Usage (/taskcreate or /addtask):\n` +
+  `/taskcreate title="Join our channel" type=channel reward=50 channel=one_move_game description="Follow for updates" order=1\n\n` +
+  `Aliases:\n` +
+  `channel -> channelUsername\n` +
+  `group -> groupUsername\n` +
+  `miniapp -> miniappUrl\n` +
+  `video -> videoUrl\n` +
+  `active -> isActive\n\n` +
+  `Examples:\n` +
+  `/taskcreate title="Join Telegram" type=channel reward=50 channel=one_move_game\n` +
+  `/taskcreate title="Open partner app" type=miniapp reward=40 miniapp=https://example.com/app\n` +
+  `/taskcreate title="Watch trailer" type=video reward=25 video=https://youtu.be/example\n` +
+  `/taskcreate title="Manual reward" type=custom reward=15 description="Special event bonus"\n\n` +
+  `Allowed types: channel, group, miniapp, video, custom`;
+
+const getTaskManageUsage = () =>
+  `Usage (/taskmanage or /taskadmin):\n` +
+  `/taskmanage list [active|inactive|all] [limit]\n` +
+  `/taskmanage edit <taskId> key=value ...\n` +
+  `/taskmanage disable <taskId>\n` +
+  `/taskmanage enable <taskId>\n\n` +
+  `Examples:\n` +
+  `/taskmanage list all 20\n` +
+  `/taskmanage edit 6800abc123 title="New title" reward=75 order=2\n` +
+  `/taskmanage edit 6800abc123 type=channel channel=one_move_game\n` +
+  `/taskmanage disable 6800abc123\n` +
+  `/taskmanage enable 6800abc123`;
+
+const buildTaskFromCommandArgs = (args) => {
+  const title = String(args.title || '').trim();
+  const description = args.description !== undefined ? String(args.description).trim() : undefined;
+  const type = String(args.type || '').trim().toLowerCase();
+  const reward = Number(args.reward);
+  const order = args.order !== undefined ? Number(args.order) : 0;
+  const isActiveInput = args.isActive ?? args.active;
+  const isActive = parseBooleanFlag(isActiveInput);
+  const channelUsername = String(args.channelUsername || args.channel || '').trim();
+  const groupUsername = String(args.groupUsername || args.group || '').trim();
+  const miniappUrl = String(args.miniappUrl || args.miniapp || '').trim();
+  const videoUrl = String(args.videoUrl || args.video || '').trim();
+
+  if (!title) {
+    return { ok: false, message: 'Missing required field: title' };
+  }
+
+  if (!BOT_TASK_TYPES.has(type)) {
+    return {
+      ok: false,
+      message: `Invalid type: ${type || 'missing'}. Allowed: channel, group, miniapp, video, custom`
+    };
+  }
+
+  if (!Number.isFinite(reward) || reward <= 0) {
+    return { ok: false, message: 'Reward must be a number greater than 0' };
+  }
+
+  if (!Number.isFinite(order)) {
+    return { ok: false, message: 'Order must be a valid number' };
+  }
+
+  if (isActiveInput !== undefined && isActive === null) {
+    return { ok: false, message: 'active/isActive must be true or false' };
+  }
+
+  if (type === 'channel' && !channelUsername) {
+    return { ok: false, message: 'channel tasks require channel=<telegram_username>' };
+  }
+
+  if (type === 'group' && !groupUsername) {
+    return { ok: false, message: 'group tasks require group=<telegram_username>' };
+  }
+
+  if (type === 'miniapp' && !miniappUrl) {
+    return { ok: false, message: 'miniapp tasks require miniapp=<https_url>' };
+  }
+
+  if (type === 'video' && !videoUrl) {
+    return { ok: false, message: 'video tasks require video=<https_url>' };
+  }
+
+  if (miniappUrl && !isHttpUrl(miniappUrl)) {
+    return { ok: false, message: 'miniapp URL must start with http:// or https://' };
+  }
+
+  if (videoUrl && !isHttpUrl(videoUrl)) {
+    return { ok: false, message: 'video URL must start with http:// or https://' };
+  }
+
+  return {
+    ok: true,
+    taskData: {
+      title,
+      description,
+      type,
+      reward,
+      order,
+      channelUsername: channelUsername || undefined,
+      groupUsername: groupUsername || undefined,
+      miniappUrl: miniappUrl || undefined,
+      videoUrl: videoUrl || undefined,
+      isActive: isActive ?? true
+    }
+  };
+};
+
+const buildTaskPatchFromCommandArgs = (args, existingTask) => {
+  const providedKeys = new Set(Object.keys(args || {}));
+  if (providedKeys.size === 0) {
+    return { ok: false, message: 'No fields provided to update' };
+  }
+
+  const nextTitle = providedKeys.has('title')
+    ? String(args.title || '').trim()
+    : existingTask.title;
+  const nextDescription = providedKeys.has('description')
+    ? String(args.description ?? '').trim()
+    : existingTask.description;
+  const nextType = providedKeys.has('type')
+    ? String(args.type || '').trim().toLowerCase()
+    : existingTask.type;
+  const nextReward = providedKeys.has('reward')
+    ? Number(args.reward)
+    : existingTask.reward;
+  const nextOrder = providedKeys.has('order')
+    ? Number(args.order)
+    : existingTask.order;
+  const isActiveInput = providedKeys.has('isActive') ? args.isActive : (providedKeys.has('active') ? args.active : undefined);
+  const nextIsActive = isActiveInput !== undefined
+    ? parseBooleanFlag(isActiveInput)
+    : existingTask.isActive;
+  const nextChannelUsername = providedKeys.has('channelUsername') || providedKeys.has('channel')
+    ? String(args.channelUsername ?? args.channel ?? '').trim()
+    : (existingTask.channelUsername || '');
+  const nextGroupUsername = providedKeys.has('groupUsername') || providedKeys.has('group')
+    ? String(args.groupUsername ?? args.group ?? '').trim()
+    : (existingTask.groupUsername || '');
+  const nextMiniappUrl = providedKeys.has('miniappUrl') || providedKeys.has('miniapp')
+    ? String(args.miniappUrl ?? args.miniapp ?? '').trim()
+    : (existingTask.miniappUrl || '');
+  const nextVideoUrl = providedKeys.has('videoUrl') || providedKeys.has('video')
+    ? String(args.videoUrl ?? args.video ?? '').trim()
+    : (existingTask.videoUrl || '');
+
+  if (!nextTitle) {
+    return { ok: false, message: 'Title cannot be empty' };
+  }
+
+  if (!BOT_TASK_TYPES.has(nextType)) {
+    return {
+      ok: false,
+      message: `Invalid type: ${nextType || 'missing'}. Allowed: channel, group, miniapp, video, custom`
+    };
+  }
+
+  if (!Number.isFinite(nextReward) || nextReward <= 0) {
+    return { ok: false, message: 'Reward must be a number greater than 0' };
+  }
+
+  if (!Number.isFinite(nextOrder)) {
+    return { ok: false, message: 'Order must be a valid number' };
+  }
+
+  if (nextIsActive === null) {
+    return { ok: false, message: 'active/isActive must be true or false' };
+  }
+
+  if (nextType === 'channel' && !nextChannelUsername) {
+    return { ok: false, message: 'channel tasks require channel=<telegram_username>' };
+  }
+
+  if (nextType === 'group' && !nextGroupUsername) {
+    return { ok: false, message: 'group tasks require group=<telegram_username>' };
+  }
+
+  if (nextType === 'miniapp' && !nextMiniappUrl) {
+    return { ok: false, message: 'miniapp tasks require miniapp=<https_url>' };
+  }
+
+  if (nextType === 'video' && !nextVideoUrl) {
+    return { ok: false, message: 'video tasks require video=<https_url>' };
+  }
+
+  if (nextMiniappUrl && !isHttpUrl(nextMiniappUrl)) {
+    return { ok: false, message: 'miniapp URL must start with http:// or https://' };
+  }
+
+  if (nextVideoUrl && !isHttpUrl(nextVideoUrl)) {
+    return { ok: false, message: 'video URL must start with http:// or https://' };
+  }
+
+  const taskData = {
+    title: nextTitle,
+    description: nextDescription,
+    type: nextType,
+    reward: nextReward,
+    order: nextOrder,
+    isActive: nextIsActive,
+    channelUsername: nextType === 'channel' ? nextChannelUsername : undefined,
+    groupUsername: nextType === 'group' ? nextGroupUsername : undefined,
+    miniappUrl: nextType === 'miniapp' ? nextMiniappUrl : undefined,
+    videoUrl: nextType === 'video' ? nextVideoUrl : undefined
+  };
+
+  return { ok: true, taskData };
+};
+
+const formatTaskSummary = (task, index) => {
+  const status = task.isActive ? 'ACTIVE' : 'INACTIVE';
+  const target =
+    task.channelUsername ? ` @${task.channelUsername}` :
+    task.groupUsername ? ` @${task.groupUsername}` :
+    task.miniappUrl ? ` ${task.miniappUrl}` :
+    task.videoUrl ? ` ${task.videoUrl}` :
+    '';
+
+  return (
+    `${index + 1}. ${task.title}\n` +
+    `ID: ${task._id}\n` +
+    `Status: ${status} | Type: ${task.type} | Reward: ${task.reward} | Order: ${task.order}` +
+    `${target}\n`
+  );
 };
 
 const getStarsProviderToken = () => process.env.TELEGRAM_STARS_PROVIDER_TOKEN || '';
@@ -763,6 +1021,234 @@ export const initTelegramBot = () => {
       }
     });
 
+    // Admin: /taskcreate and /addtask command
+    bot.onText(/\/(?:taskcreate|addtask)(?:\s+([\s\S]+))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const rawArgs = (match[1] || '').trim();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      if (!rawArgs || rawArgs.toLowerCase() === 'help') {
+        await bot.sendMessage(chatId, getTaskCreateUsage());
+        return;
+      }
+
+      try {
+        const { pairs, hasPairs, hasUnmatchedText } = parseKeyValueArgs(rawArgs);
+
+        if (!hasPairs || hasUnmatchedText) {
+          await bot.sendMessage(
+            chatId,
+            `❌ Could not parse the task command.\n\n${getTaskCreateUsage()}`
+          );
+          return;
+        }
+
+        const taskPayload = buildTaskFromCommandArgs(pairs);
+        if (!taskPayload.ok) {
+          await bot.sendMessage(
+            chatId,
+            `❌ ${taskPayload.message}\n\n${getTaskCreateUsage()}`
+          );
+          return;
+        }
+
+        const task = await Task.create(taskPayload.taskData);
+
+        let message =
+          `✅ Task Created\n\n` +
+          `ID: ${task._id}\n` +
+          `Title: ${task.title}\n` +
+          `Type: ${task.type}\n` +
+          `Reward: ${task.reward}\n` +
+          `Order: ${task.order}\n` +
+          `Active: ${task.isActive ? 'Yes' : 'No'}`;
+
+        if (task.channelUsername) message += `\nChannel: @${task.channelUsername}`;
+        if (task.groupUsername) message += `\nGroup: @${task.groupUsername}`;
+        if (task.miniappUrl) message += `\nMini App: ${task.miniappUrl}`;
+        if (task.videoUrl) message += `\nVideo: ${task.videoUrl}`;
+        if (task.description) message += `\nDescription: ${task.description}`;
+
+        await bot.sendMessage(chatId, message);
+        logger.info({
+          telegramId,
+          taskId: task._id.toString(),
+          type: task.type,
+          reward: task.reward
+        }, 'Admin created task from Telegram bot');
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /taskcreate command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
+    // Admin: /taskmanage and /taskadmin command
+    bot.onText(/\/(?:taskmanage|taskadmin)(?:\s+([\s\S]+))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const rawArgs = (match[1] || '').trim();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      if (!rawArgs || rawArgs.toLowerCase() === 'help') {
+        await bot.sendMessage(chatId, getTaskManageUsage());
+        return;
+      }
+
+      try {
+        const [actionRaw, ...restParts] = rawArgs.split(/\s+/);
+        const action = String(actionRaw || '').toLowerCase();
+
+        if (action === 'list') {
+          const filter = String(restParts[0] || 'active').toLowerCase();
+          const parsedLimit = Number.parseInt(restParts[1] || '20', 10);
+          const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 50) : 20;
+
+          if (!['active', 'inactive', 'all'].includes(filter)) {
+            await bot.sendMessage(chatId, `❌ Invalid list filter.\n\n${getTaskManageUsage()}`);
+            return;
+          }
+
+          const query = filter === 'all'
+            ? {}
+            : { isActive: filter === 'active' };
+
+          const tasks = await Task.find(query)
+            .sort({ order: 1, createdAt: -1 })
+            .limit(limit);
+
+          if (!tasks.length) {
+            await bot.sendMessage(chatId, `No ${filter} tasks found.`);
+            return;
+          }
+
+          let message = `Tasks (${filter}, showing ${tasks.length})\n\n`;
+          tasks.forEach((task, index) => {
+            message += `${formatTaskSummary(task, index)}\n`;
+          });
+
+          await bot.sendMessage(chatId, message.trim());
+          return;
+        }
+
+        if (action === 'disable' || action === 'enable') {
+          const taskId = restParts[0];
+          if (!taskId) {
+            await bot.sendMessage(chatId, `❌ Task ID is required.\n\n${getTaskManageUsage()}`);
+            return;
+          }
+
+          const task = await Task.findById(taskId);
+          if (!task) {
+            await bot.sendMessage(chatId, `❌ Task not found: ${taskId}`);
+            return;
+          }
+
+          task.isActive = action === 'enable';
+          await task.save();
+
+          await bot.sendMessage(
+            chatId,
+            `✅ Task ${action === 'enable' ? 'enabled' : 'disabled'}.\n` +
+            `ID: ${task._id}\n` +
+            `Title: ${task.title}\n` +
+            `Active: ${task.isActive ? 'Yes' : 'No'}`
+          );
+
+          logger.info({
+            telegramId,
+            taskId: task._id.toString(),
+            isActive: task.isActive
+          }, 'Admin changed task active status from Telegram bot');
+          return;
+        }
+
+        if (action === 'edit') {
+          const taskId = restParts[0];
+          const kvText = restParts.slice(1).join(' ').trim();
+
+          if (!taskId || !kvText) {
+            await bot.sendMessage(chatId, `❌ Task ID and update fields are required.\n\n${getTaskManageUsage()}`);
+            return;
+          }
+
+          const task = await Task.findById(taskId);
+          if (!task) {
+            await bot.sendMessage(chatId, `❌ Task not found: ${taskId}`);
+            return;
+          }
+
+          const { pairs, hasPairs, hasUnmatchedText } = parseKeyValueArgs(kvText);
+          if (!hasPairs || hasUnmatchedText) {
+            await bot.sendMessage(
+              chatId,
+              `❌ Could not parse the update fields.\n\n${getTaskManageUsage()}`
+            );
+            return;
+          }
+
+          const taskPatch = buildTaskPatchFromCommandArgs(pairs, task);
+          if (!taskPatch.ok) {
+            await bot.sendMessage(
+              chatId,
+              `❌ ${taskPatch.message}\n\n${getTaskManageUsage()}`
+            );
+            return;
+          }
+
+          task.title = taskPatch.taskData.title;
+          task.description = taskPatch.taskData.description;
+          task.type = taskPatch.taskData.type;
+          task.reward = taskPatch.taskData.reward;
+          task.order = taskPatch.taskData.order;
+          task.isActive = taskPatch.taskData.isActive;
+          task.channelUsername = taskPatch.taskData.channelUsername;
+          task.groupUsername = taskPatch.taskData.groupUsername;
+          task.miniappUrl = taskPatch.taskData.miniappUrl;
+          task.videoUrl = taskPatch.taskData.videoUrl;
+          await task.save();
+
+          let message =
+            `✅ Task Updated\n\n` +
+            `ID: ${task._id}\n` +
+            `Title: ${task.title}\n` +
+            `Type: ${task.type}\n` +
+            `Reward: ${task.reward}\n` +
+            `Order: ${task.order}\n` +
+            `Active: ${task.isActive ? 'Yes' : 'No'}`;
+
+          if (task.channelUsername) message += `\nChannel: @${task.channelUsername}`;
+          if (task.groupUsername) message += `\nGroup: @${task.groupUsername}`;
+          if (task.miniappUrl) message += `\nMini App: ${task.miniappUrl}`;
+          if (task.videoUrl) message += `\nVideo: ${task.videoUrl}`;
+          if (task.description) message += `\nDescription: ${task.description}`;
+
+          await bot.sendMessage(chatId, message);
+          logger.info({
+            telegramId,
+            taskId: task._id.toString(),
+            type: task.type,
+            reward: task.reward,
+            isActive: task.isActive
+          }, 'Admin edited task from Telegram bot');
+          return;
+        }
+
+        await bot.sendMessage(chatId, `❌ Unknown task action.\n\n${getTaskManageUsage()}`);
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /taskmanage command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
     // Admin: /stats command
     bot.onText(/\/stats/, async (msg) => {
       const chatId = msg.chat.id;
@@ -795,6 +1281,8 @@ export const initTelegramBot = () => {
           `/payouts [status] - View payouts\n` +
           `/process [limit] - Process payouts\n` +
           `/requeue [failed|manual|all] [limit] - Move payouts to pending\n` +
+          `/taskcreate or /addtask key=value ... - Create a task\n` +
+          `/taskmanage list|edit|disable|enable ... - Manage tasks\n` +
           `/bonuswin [message] - Start 24h +0.05 TON win campaign for existing users\n` +
           `/precheck - Check payout readiness\n` +
           `/stats - View stats\n` +
