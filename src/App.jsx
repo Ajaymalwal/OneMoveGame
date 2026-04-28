@@ -32,7 +32,7 @@ import {
   decrementPendingDailyCoins
 } from './utils/persistence'
 import { configAPI, gameAPI, userAPI } from './services/api'
-import { showInterstitialAd } from './services/ads'
+import { getIntervalAdSettings, showInterstitialAd, startIntervalAds } from './services/ads'
 import { initAnalytics, setAnalyticsUser, trackEvent, trackScreen } from './services/analytics'
 import {
   getTelegramUserId,
@@ -94,6 +94,7 @@ const App = () => {
   const syncInProgressRef = useRef(false)
   const backfillCheckedRef = useRef(false)
   const referralApplyRef = useRef(false)
+  const intervalAdStateRef = useRef({ currentScreen: 'home', currentTab: 'home' })
   const [gameState, setGameState] = useState({
     grid: [],
     target: 0,
@@ -168,6 +169,39 @@ const App = () => {
       : currentScreen
     trackScreen(screenName, { screen_class: 'App' })
   }, [currentScreen, currentTab])
+
+  useEffect(() => {
+    intervalAdStateRef.current = { currentScreen, currentTab }
+  }, [currentScreen, currentTab])
+
+  useEffect(() => {
+    if (loading || !isAuthenticated || showOnboarding) return
+
+    const settings = getIntervalAdSettings()
+    if (!settings.enabled) return
+
+    return startIntervalAds({
+      intervalMs: settings.intervalMs,
+      initialDelayMs: settings.initialDelayMs,
+      shouldShow: () => {
+        const { currentScreen: screen } = intervalAdStateRef.current
+        return screen !== 'game' && screen !== 'dailyPuzzle' && screen !== 'adminPayouts'
+      },
+      onShown: () => {
+        const { currentScreen: screen, currentTab: tab } = intervalAdStateRef.current
+        trackEvent('interval_ad_shown', { screen, tab })
+      },
+      onError: (error) => {
+        console.error('Interval ad failed to show:', error)
+        const { currentScreen: screen, currentTab: tab } = intervalAdStateRef.current
+        trackEvent('interval_ad_failed', {
+          screen,
+          tab,
+          message: error?.message || 'unknown_error'
+        })
+      }
+    })
+  }, [loading, isAuthenticated, showOnboarding])
 
   useEffect(() => {
     const retryStateKey = getScopedStorageKey(retryStateKeyBase)

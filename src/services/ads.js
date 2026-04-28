@@ -1,8 +1,24 @@
 const DEFAULT_AD_DELAY_MS = 800;
+const DEFAULT_INTERVAL_AD_MS = 4 * 60 * 1000;
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-const getMonetagFunctionForType = () => 'show_10581038';
+const getBooleanEnv = (value, fallback = false) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
+};
+
+const getNumberEnv = (value, fallback) => {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const getMonetagFunctionForType = (type) => {
+  if (type === 'rewarded') return import.meta.env.VITE_MONETAG_REWARDED_SDK_FUNCTION || import.meta.env.VITE_MONETAG_SDK_FUNCTION || 'show_10581038';
+  if (type === 'interstitial') return import.meta.env.VITE_MONETAG_INTERSTITIAL_SDK_FUNCTION || import.meta.env.VITE_MONETAG_SDK_FUNCTION || 'show_10581038';
+  if (type === 'small') return import.meta.env.VITE_MONETAG_SMALL_SDK_FUNCTION || import.meta.env.VITE_MONETAG_SDK_FUNCTION || 'show_10581038';
+  return import.meta.env.VITE_MONETAG_SDK_FUNCTION || 'show_10581038';
+};
 
 export const showAd = async ({ type = 'rewarded', sdkFunction } = {}) => {
   const resolvedFunction = sdkFunction || getMonetagFunctionForType(type);
@@ -26,3 +42,55 @@ export const showRewardedAd = (options = {}) => showAd({ ...options, type: 'rewa
 export const showSmallAd = (options = {}) => showAd({ ...options, type: 'small' });
 
 export const showInterstitialAd = (options = {}) => showAd({ ...options, type: 'interstitial' });
+
+export const getIntervalAdSettings = () => ({
+  enabled: getBooleanEnv(import.meta.env.VITE_MONETAG_INTERVAL_AD_ENABLED, false),
+  intervalMs: getNumberEnv(import.meta.env.VITE_MONETAG_INTERVAL_AD_MS, DEFAULT_INTERVAL_AD_MS),
+  initialDelayMs: getNumberEnv(import.meta.env.VITE_MONETAG_INTERVAL_AD_INITIAL_DELAY_MS, DEFAULT_INTERVAL_AD_MS)
+});
+
+export const startIntervalAds = ({
+  intervalMs,
+  initialDelayMs = intervalMs,
+  shouldShow = () => true,
+  onShown,
+  onError
+} = {}) => {
+  const resolvedIntervalMs = getNumberEnv(intervalMs, DEFAULT_INTERVAL_AD_MS);
+  const resolvedInitialDelayMs = getNumberEnv(initialDelayMs, resolvedIntervalMs);
+  let timerId = null;
+  let stopped = false;
+  let showing = false;
+
+  const scheduleNext = (delayMs = resolvedIntervalMs) => {
+    if (stopped) return;
+    timerId = window.setTimeout(run, delayMs);
+  };
+
+  const run = async () => {
+    if (stopped) return;
+
+    if (showing || document.visibilityState === 'hidden' || !shouldShow()) {
+      scheduleNext();
+      return;
+    }
+
+    showing = true;
+    try {
+      const result = await showInterstitialAd();
+      onShown?.(result);
+    } catch (error) {
+      onError?.(error);
+    } finally {
+      showing = false;
+      scheduleNext();
+    }
+  };
+
+  scheduleNext(resolvedInitialDelayMs);
+
+  return () => {
+    stopped = true;
+    if (timerId) window.clearTimeout(timerId);
+  };
+};
