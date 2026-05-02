@@ -1,6 +1,7 @@
 import express from 'express';
 import User from '../models/User.js';
 import SuspiciousLog from '../models/SuspiciousLog.js';
+import AdEvent from '../models/AdEvent.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 
 const router = express.Router();
@@ -13,6 +14,13 @@ const getNumber = (value, fallback) => {
 const getParam = (req, name) => req.query?.[name] ?? req.body?.[name];
 
 const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
+
+const getSafeParams = (req) => {
+  const secretParamName = process.env.MONETAG_POSTBACK_SECRET_PARAM || 'token';
+  const params = { ...(req.query || {}), ...(req.body || {}) };
+  delete params[secretParamName];
+  return params;
+};
 
 const logSuspicious = async (req, user, reason, context = {}) => {
   try {
@@ -34,6 +42,25 @@ const resolveTelegramId = (req) => {
   return direct || getParam(req, 'telegramId') || getParam(req, 'user_id') || null;
 };
 
+const logAdEvent = async (req, user, status, context = {}) => {
+  try {
+    await AdEvent.create({
+      telegramId: user?.telegramId ? String(user.telegramId) : (context.telegramId ? String(context.telegramId) : null),
+      userId: user?._id || null,
+      network: 'monetag',
+      eventName: context.eventName || 'unknown',
+      status,
+      rewardCoins: context.rewardCoins || 0,
+      reportedReward: Number.isFinite(context.reportedReward) ? context.reportedReward : null,
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+      params: getSafeParams(req)
+    });
+  } catch (error) {
+    console.warn('Ad event log failed:', error);
+  }
+};
+
 const verifySecret = (req) => {
   const expected = process.env.MONETAG_POSTBACK_SECRET;
   if (!expected) return true;
@@ -44,6 +71,9 @@ const verifySecret = (req) => {
 
 const handlePostback = async (req, res) => {
   if (!verifySecret(req)) {
+    await logAdEvent(req, null, 'invalid_secret', {
+      eventName: String(getParam(req, 'event') || '').toLowerCase()
+    });
     return res.status(403).json({ ok: false, reason: 'invalid_secret' });
   }
 
@@ -54,16 +84,19 @@ const handlePostback = async (req, res) => {
     .filter(Boolean);
 
   if (eventName && !allowedEvents.includes(eventName)) {
+    await logAdEvent(req, null, 'ignored_event', { eventName });
     return res.status(200).json({ ok: true, status: 'ignored_event' });
   }
 
   const telegramId = resolveTelegramId(req);
   if (!telegramId) {
+    await logAdEvent(req, null, 'missing_user', { eventName });
     return res.status(200).json({ ok: false, reason: 'missing_user' });
   }
 
   const user = await User.findOne({ telegramId: String(telegramId) });
   if (!user) {
+    await logAdEvent(req, null, 'user_not_found', { eventName, telegramId });
     return res.status(200).json({ ok: false, reason: 'user_not_found' });
   }
 
@@ -88,6 +121,10 @@ const handlePostback = async (req, res) => {
   }
 
   if (user.adTaskStats.dailyCount >= dailyLimit) {
+    await logAdEvent(req, user, 'limit_reached', {
+      eventName,
+      reportedReward
+    });
     return res.status(200).json({ ok: true, status: 'limit_reached' });
   }
 
@@ -95,6 +132,10 @@ const handlePostback = async (req, res) => {
     const elapsed = Date.now() - new Date(user.adTaskStats.lastClaimedAt).getTime();
     if (elapsed < minIntervalMs) {
       await logSuspicious(req, user, 'ad_postback_too_fast', { elapsed, minIntervalMs });
+      await logAdEvent(req, user, 'too_fast', {
+        eventName,
+        reportedReward
+      });
       return res.status(200).json({ ok: true, status: 'too_fast' });
     }
   }
@@ -113,6 +154,11 @@ const handlePostback = async (req, res) => {
   if (reward) {
     await updateCoinLeaderboards(user, reward);
   }
+  await logAdEvent(req, user, 'rewarded', {
+    eventName,
+    rewardCoins: reward,
+    reportedReward
+  });
 
   return res.status(200).json({
     ok: true,

@@ -148,5 +148,13 @@ export const leaderboardAPI = {
   })
 };
 
+// Admin APIs
+export const adminAPI = {
+  getOverview: ({ days = 7 } = {}) => api.get('/admin/overview', { params: { days } }),
+  getUsers: ({ page = 1, limit = 25, search = '', sort = 'lastActiveAt', direction = 'desc' } = {}) =>
+    api.get('/admin/users', { params: { page, limit, search, sort, direction } }),
+  getUserDetail: (id) => api.get(`/admin/users/${encodeURIComponent(id)}`)
+};
+
 export default api;
 

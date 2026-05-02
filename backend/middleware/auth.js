@@ -84,7 +84,7 @@ const getAdminIds = () =>
     .map((id) => id.trim())
     .filter(Boolean);
 
-const isAdminUser = (user) => {
+export const isAdminUser = (user) => {
   if (!user?.telegramId) return false;
   const adminIds = getAdminIds();
   return adminIds.includes(String(user.telegramId));

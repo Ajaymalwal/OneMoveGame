@@ -1,7 +1,7 @@
 import express from 'express';
 import { body, validationResult } from 'express-validator';
 import User from '../models/User.js';
-import { generateToken } from '../middleware/auth.js';
+import { generateToken, isAdminUser } from '../middleware/auth.js';
 import { 
   verifyTelegramInitData, 
   extractTelegramUserProfile, 
@@ -126,6 +126,7 @@ router.post('/telegram', [
         currentLevel: user.currentLevel,
         level: user.level,
         completedLevels: user.completedLevels,
+        isAdmin: isAdminUser(user),
         onboardingCompleted: user.onboardingCompleted || false,
         dailyPuzzleStats: user.dailyPuzzleStats
       }

@@ -8,7 +8,7 @@ import Achievement from '../models/Achievement.js';
 import SuspiciousLog from '../models/SuspiciousLog.js';
 import EconomyTransaction from '../models/EconomyTransaction.js';
 import StarsTopup from '../models/StarsTopup.js';
-import { protect, requireAdmin, requireInternalOrAdmin } from '../middleware/auth.js';
+import { protect, requireAdmin, requireInternalOrAdmin, isAdminUser } from '../middleware/auth.js';
 import { createStarsInvoiceLink } from '../services/telegramBot.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
@@ -237,8 +237,11 @@ const generateUniqueReferralCode = async () => {
  */
 router.get('/profile', protect, async (req, res) => {
   try {
-    const user = await User.findById(req.user._id).select('-password');
-    res.json(user);
+    const user = await User.findById(req.user._id).select('-password').lean();
+    res.json({
+      ...user,
+      isAdmin: isAdminUser(user)
+    });
   } catch (error) {
     console.error('Get profile error:', error);
     res.status(500).json({ message: 'Server error' });

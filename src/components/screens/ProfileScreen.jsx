@@ -10,7 +10,7 @@ import {
 } from '../../services/tonConnect'
 import TonIcon from '../TonIcon'
 
-const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => {
+const ProfileScreen = ({ coins, onHelpClick, onAdminClick, user, config, refreshKey = 0 }) => {
   const cachedUser = user || getCachedUserData()
   const localStats = getLocalGameStats()
   const localTotalGames = localStats?.totalGames || 0
@@ -42,6 +42,7 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
   const [achievementStats, setAchievementStats] = useState({ totalUnlocked: 0, totalAvailable: 0 })
   const [showAllAchievements, setShowAllAchievements] = useState(false)
   const [focusedAchievement, setFocusedAchievement] = useState(null)
+  const [isAdmin, setIsAdmin] = useState(Boolean(cachedUser?.isAdmin))
 
   useEffect(() => {
     const fetchProfileData = async () => {
@@ -92,6 +93,7 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
           'Player'
         setDisplayName(nextDisplayName)
         setTonWalletAddress(profileData.tonWalletAddress || null)
+        setIsAdmin(Boolean(profileData.isAdmin))
 
         if (referralResponse?.data) {
           setReferralInfo(referralResponse.data)
@@ -458,6 +460,16 @@ const ProfileScreen = ({ coins, onHelpClick, user, config, refreshKey = 0 }) => 
 
         {/* Settings Section */}
         <div className="space-y-2 mt-8">
+          {isAdmin && (
+            <button
+              onClick={onAdminClick}
+              className="w-full flex items-center gap-3 p-4 bg-white dark:bg-surface-dark rounded-2xl border border-zinc-200 dark:border-white/10 hover:border-primary/30 transition-colors"
+            >
+              <span className="material-symbols-outlined text-zinc-600 dark:text-zinc-400">admin_panel_settings</span>
+              <span className="font-semibold text-zinc-900 dark:text-white">Admin Panel</span>
+              <span className="material-symbols-outlined text-zinc-400 ml-auto">chevron_right</span>
+            </button>
+          )}
           <button
             onClick={onHelpClick}
             className="w-full flex items-center gap-3 p-4 bg-white dark:bg-surface-dark rounded-2xl border border-zinc-200 dark:border-white/10 hover:border-primary/30 transition-colors"

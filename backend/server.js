@@ -14,6 +14,7 @@ import tasksRoutes from './routes/tasks.js';
 import gameRoutes from './routes/game.js';
 import configRoutes from './routes/config.js';
 import monetagPostbackRoutes from './routes/monetag.js';
+import adminRoutes from './routes/admin.js';
 import leaderboardRoutes, { startLeaderboardRewardScheduler } from './routes/leaderboards.js';
 import { 
   initTelegramBot, 
@@ -106,6 +107,7 @@ app.use('/api/game', gameRoutes);
 app.use('/api/config', configRoutes);
 app.use('/api/leaderboards', leaderboardRoutes);
 app.use('/api/postback/monetag', monetagPostbackRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Telegram webhook
 app.post(getTelegramWebhookPath(), express.json(), handleTelegramWebhook);

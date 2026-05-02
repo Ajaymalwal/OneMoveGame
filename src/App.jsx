@@ -10,6 +10,7 @@ import DailyPuzzleScreen from './components/screens/DailyPuzzleScreen'
 import TelegramLoginScreen from './components/screens/TelegramLoginScreen'
 import TasksScreen from './components/screens/TasksScreen'
 import AdminPayoutsScreen from './components/screens/AdminPayoutsScreen'
+import AdminDashboardScreen from './components/screens/AdminDashboardScreen'
 import HelpScreen from './components/screens/HelpScreen'
 import StoreScreen from './components/screens/StoreScreen'
 import OnboardingTour from './components/OnboardingTour'
@@ -152,6 +153,10 @@ const App = () => {
   useEffect(() => {
     const applyAdminRoute = () => {
       const hash = window.location.hash
+      if (hash === '#admin' || hash === '#admin-dashboard') {
+        setCurrentScreen('adminDashboard')
+        setCurrentTab('home')
+      }
       if (hash === '#admin-payouts') {
         setCurrentScreen('adminPayouts')
         setCurrentTab('home')
@@ -185,7 +190,7 @@ const App = () => {
       initialDelayMs: settings.initialDelayMs,
       shouldShow: () => {
         const { currentScreen: screen } = intervalAdStateRef.current
-        return screen !== 'game' && screen !== 'dailyPuzzle' && screen !== 'adminPayouts'
+        return screen !== 'game' && screen !== 'dailyPuzzle' && screen !== 'adminPayouts' && screen !== 'adminDashboard'
       },
       onShown: () => {
         const { currentScreen: screen, currentTab: tab } = intervalAdStateRef.current
@@ -1110,6 +1115,12 @@ const App = () => {
         setCurrentScreen('home')
         setCurrentTab('home')
       }
+    } else if (currentScreen === 'adminDashboard') {
+      backAction = () => {
+        window.location.hash = ''
+        setCurrentScreen('home')
+        setCurrentTab('home')
+      }
     } else if (currentScreen === 'help') {
       backAction = () => {
         setCurrentScreen('home')
@@ -1241,6 +1252,14 @@ const App = () => {
             }}
           />
         )}
+        {currentScreen === 'adminDashboard' && (
+          <AdminDashboardScreen
+            onBack={() => {
+              window.location.hash = ''
+              handleGoHome()
+            }}
+          />
+        )}
         {currentScreen === 'help' && (
           <HelpScreen onBack={handleCloseHelp} />
         )}
@@ -1266,6 +1285,11 @@ const App = () => {
             coins={gameState.coins} 
             user={user}
             onHelpClick={handleOpenHelp}
+            onAdminClick={() => {
+              window.location.hash = 'admin'
+              setCurrentScreen('adminDashboard')
+              setCurrentTab('home')
+            }}
             config={gameConfig}
             refreshKey={profileRefreshTick}
           />
