@@ -29,7 +29,7 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !error.config?.skipAuthRedirect) {
       // Token expired or invalid
       clearAuthSession();
       window.location.href = '/';
@@ -139,12 +139,14 @@ export const leaderboardAPI = {
   enterLeaderboard: (type) => api.post(`/leaderboards/${type}/enter`),
   getPayouts: ({ status = 'pending', page = 1, limit = 50, token } = {}) => api.get('/leaderboards/payouts', {
     params: { status, page, limit },
-    headers: token ? { 'x-cron-token': token } : {}
+    headers: token ? { 'x-cron-token': token } : {},
+    skipAuthRedirect: true
   }),
   processPayouts: ({ limit = 25, token } = {}) => api.post('/leaderboards/payouts/process', {
     limit
   }, {
-    headers: token ? { 'x-cron-token': token } : {}
+    headers: token ? { 'x-cron-token': token } : {},
+    skipAuthRedirect: true
   })
 };
 

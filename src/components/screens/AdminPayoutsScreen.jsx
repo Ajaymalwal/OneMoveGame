@@ -127,7 +127,7 @@ const AdminPayoutsScreen = ({ onBack }) => {
         <input
           value={token}
           onChange={(event) => handleTokenChange(event.target.value)}
-          placeholder="Admin token"
+          placeholder="Optional payout token"
           className="w-full px-4 py-3 rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-surface-dark text-sm"
         />
         <div className="flex gap-2">

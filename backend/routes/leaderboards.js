@@ -6,7 +6,7 @@ import SuspiciousLog from '../models/SuspiciousLog.js';
 import DailyPuzzleAttempt from '../models/DailyPuzzleAttempt.js';
 import User from '../models/User.js';
 import TonPayout from '../models/TonPayout.js';
-import { protect } from '../middleware/auth.js';
+import { protect, requireAdmin } from '../middleware/auth.js';
 import { trackServerEvent } from '../utils/analytics.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 import { sanitizeError } from '../utils/safeError.js';
@@ -54,6 +54,18 @@ const getUsername = (user) =>
   user.telegramUsername || user.username || user.telegramFirstName || 'Player';
 
 const getTelegramId = (user) => (user.telegramId ? String(user.telegramId) : null);
+
+const hasValidDistributeToken = (req) => {
+  const expected = process.env.LEADERBOARD_DISTRIBUTE_TOKEN;
+  if (!expected) return false;
+  const token = req.headers['x-cron-token'] || req.query.token;
+  return token === expected;
+};
+
+const requirePayoutAccess = (req, res, next) => {
+  if (hasValidDistributeToken(req)) return next();
+  return protect(req, res, () => requireAdmin(req, res, next));
+};
 
 const clampNumber = (value, fallback = 0) => {
   const num = Number(value);
@@ -696,13 +708,8 @@ router.post('/:type/enter', protect, async (req, res) => {
   }
 });
 
-router.get('/payouts', async (req, res) => {
+router.get('/payouts', requirePayoutAccess, async (req, res) => {
   try {
-    const token = req.headers['x-cron-token'] || req.query.token;
-    if (process.env.LEADERBOARD_DISTRIBUTE_TOKEN && token !== process.env.LEADERBOARD_DISTRIBUTE_TOKEN) {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
-
     const status = req.query.status || 'pending';
     const limit = getNumber(req.query.limit, 50);
     const page = getNumber(req.query.page, 1);
@@ -732,13 +739,8 @@ router.get('/payouts', async (req, res) => {
   }
 });
 
-router.get('/payouts/precheck', async (req, res) => {
+router.get('/payouts/precheck', requirePayoutAccess, async (req, res) => {
   try {
-    const token = req.headers['x-cron-token'] || req.query.token;
-    if (process.env.LEADERBOARD_DISTRIBUTE_TOKEN && token !== process.env.LEADERBOARD_DISTRIBUTE_TOKEN) {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
-
     const precheck = await getTreasuryPrecheck();
     res.json({ success: true, ...precheck });
   } catch (error) {
@@ -995,13 +997,8 @@ export const startLeaderboardRewardScheduler = () => {
   }, intervalMs);
 };
 
-router.post('/payouts/process', async (req, res) => {
+router.post('/payouts/process', requirePayoutAccess, async (req, res) => {
   try {
-    const token = req.headers['x-cron-token'] || req.query.token;
-    if (process.env.LEADERBOARD_DISTRIBUTE_TOKEN && token !== process.env.LEADERBOARD_DISTRIBUTE_TOKEN) {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
-
     const limit = getNumber(req.body?.limit || req.query.limit, 25);
 
     const result = await processPendingTonPayouts(limit);
