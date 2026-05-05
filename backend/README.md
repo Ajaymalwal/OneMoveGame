@@ -112,8 +112,12 @@ Server will run on `http://localhost:5000`
 Example Monetag postback URL:
 
 ```
-https://YOUR_BACKEND_DOMAIN/api/postback/monetag?telegram_id={telegram_id}&event={event}&estimated_price={estimated_price}&token=YOUR_SECRET
+https://YOUR_BACKEND_DOMAIN/api/postback/monetag?telegram_id={telegram_id}&event={event_type}&value={reward_event_type}&ymid={ymid}&zone={zone_id}&sub={sub_zone_id}&source={request_var}&estimated_price={estimated_price}&token=YOUR_SECRET
 ```
+
+Monetag's official event macro is `{event_type}`, not `{event}`. The backend accepts `event` as a query parameter name, but the value should be `{event_type}` so it resolves to `impression` or `click`. The `telegram_id` value is auto-collected by Monetag when Telegram exposes it; the backend also accepts `sub_id`, `subid`, `subId`, `user_id`, or `userId` as fallbacks. If MongoDB stores literal text like `{event}`, the Monetag macro is not being expanded and the dashboard postback should be corrected.
+
+Production rewards require `value={reward_event_type}` to resolve to `valued`. Missing or `not_valued` postbacks are logged but not rewarded. Keep `CLIENT_AD_REWARD_CLAIMS_ENABLED=false` in production unless you intentionally accept client-side claims.
 
 ## Telegram Bot Admin Ops
 

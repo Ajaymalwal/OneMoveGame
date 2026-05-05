@@ -13,6 +13,11 @@ const getNumberEnv = (value, fallback) => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
+const createAdRequestId = (type) => {
+  const randomPart = Math.random().toString(36).slice(2, 10);
+  return `${type}_${Date.now()}_${randomPart}`;
+};
+
 const getMonetagFunctionForType = (type) => {
   if (type === 'rewarded') return import.meta.env.VITE_MONETAG_REWARDED_SDK_FUNCTION || import.meta.env.VITE_MONETAG_SDK_FUNCTION || 'show_10581038';
   if (type === 'interstitial') return import.meta.env.VITE_MONETAG_INTERSTITIAL_SDK_FUNCTION || import.meta.env.VITE_MONETAG_SDK_FUNCTION || 'show_10581038';
@@ -20,12 +25,19 @@ const getMonetagFunctionForType = (type) => {
   return import.meta.env.VITE_MONETAG_SDK_FUNCTION || 'show_10581038';
 };
 
-export const showAd = async ({ type = 'rewarded', sdkFunction } = {}) => {
+export const showAd = async ({ type = 'rewarded', sdkFunction, requestVar, ymid } = {}) => {
   const resolvedFunction = sdkFunction || getMonetagFunctionForType(type);
   const monetagFn = resolvedFunction ? window[resolvedFunction] : undefined;
+  const payload = {
+    ymid: ymid || createAdRequestId(type)
+  };
+
+  if (requestVar) {
+    payload.requestVar = requestVar;
+  }
 
   if (typeof monetagFn === 'function') {
-    return monetagFn();
+    return monetagFn(payload);
   }
 
   if (!import.meta.env.DEV) {
@@ -53,6 +65,7 @@ export const startIntervalAds = ({
   intervalMs,
   initialDelayMs = intervalMs,
   shouldShow = () => true,
+  requestVar = 'interval_ad',
   onShown,
   onError
 } = {}) => {
@@ -77,7 +90,8 @@ export const startIntervalAds = ({
 
     showing = true;
     try {
-      const result = await showInterstitialAd();
+      const resolvedRequestVar = typeof requestVar === 'function' ? requestVar() : requestVar;
+      const result = await showInterstitialAd({ requestVar: resolvedRequestVar });
       onShown?.(result);
     } catch (error) {
       onError?.(error);

@@ -1,39 +1,46 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 
-const PuzzleGuide = ({ gameState, onClose, onHintAccepted }) => {
+const PuzzleGuide = ({ gameState, solution, onClose, onHintAccepted }) => {
   const [currentHintStep, setCurrentHintStep] = useState(0)
   const [hintsRevealed, setHintsRevealed] = useState({})
+  const solutionLabel = useMemo(() => {
+    if (!solution) return null
+    const line = solution.type === 'row' ? 'Row' : 'Column'
+    const index = Number.isInteger(solution.index) ? solution.index + 1 : '?'
+    const direction = solution.direction ? solution.direction.toUpperCase() : ''
+    return `${line} ${index} ${direction}`.trim()
+  }, [solution])
 
   const hints = [
     {
       icon: 'info',
       title: 'Understand the Target',
-      description: 'Look at the number at the top - that\'s your target score. You need to make that exact number with ONE move.',
+      description: 'Look at the target number. After one rotation, any row or column must add up to that number.',
       action: `Target: ${gameState.target || '?'}`
     },
     {
       icon: 'touch_app',
-      title: 'Select a Piece',
-      description: 'Click on a piece (a number) on the board. It will highlight, showing you where it can move.',
-      action: 'Try clicking on a piece!'
+      title: 'Choose Row or Column',
+      description: 'First choose whether you want to rotate a horizontal row or a vertical column.',
+      action: 'Tap Row or Column'
     },
     {
       icon: 'arrow_forward',
-      title: 'Make Your Move',
-      description: 'After selecting a piece, click on an empty square to move it there. The resulting line of numbers will create your score.',
-      action: 'Move the selected piece to a new position'
+      title: 'Pick the Line',
+      description: 'Tap the row or column you want to rotate. The selected line will highlight before you commit.',
+      action: 'Pick one row or column'
     },
     {
       icon: 'calculate',
-      title: 'Calculate the Score',
-      description: 'When pieces are in a line (horizontally, vertically, or diagonally), their numbers are added together.',
-      action: 'Position pieces to make the target number'
+      title: 'Choose Direction',
+      description: 'Rows rotate left or right. Columns rotate up or down. You only get one rotation.',
+      action: solutionLabel ? `First puzzle guide: ${solutionLabel}` : 'Choose the direction carefully'
     },
     {
       icon: 'done',
       title: 'Solve the Puzzle',
-      description: 'If your score matches the target, you win! Remember: you only get ONE move, so think carefully!',
-      action: 'Good luck! 🎯'
+      description: 'If any row or column equals the target after the rotation, you clear the level.',
+      action: 'Ready to play'
     }
   ]
 
@@ -121,7 +128,7 @@ const PuzzleGuide = ({ gameState, onClose, onHintAccepted }) => {
                 <>
                   <p className="text-xs font-semibold text-zinc-900 dark:text-white">Strategy:</p>
                   <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    Every puzzle is solvable in one move. Look for pieces that can form a line (horizontal, vertical, or diagonal) that adds up to the target.
+                    Every puzzle is solvable in one move. Scan the row and column totals, then ask which single rotation could create the target.
                   </p>
                 </>
               )}
@@ -129,7 +136,7 @@ const PuzzleGuide = ({ gameState, onClose, onHintAccepted }) => {
                 <>
                   <p className="text-xs font-semibold text-zinc-900 dark:text-white">How it works:</p>
                   <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    When you click a piece, it will show you which squares it can move to (usually in a straight line or L-shape like a chess knight).
+                    Row moves shift all four numbers left or right. Column moves shift all four numbers up or down.
                   </p>
                 </>
               )}
@@ -137,15 +144,17 @@ const PuzzleGuide = ({ gameState, onClose, onHintAccepted }) => {
                 <>
                   <p className="text-xs font-semibold text-zinc-900 dark:text-white">Pro tip:</p>
                   <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    After you move a piece, see what numbers are now in a straight line with it (up/down, left/right, or diagonally). Those add up to your score.
+                    The highlighted line is the only line that moves. Nothing else changes until you choose a direction.
                   </p>
                 </>
               )}
               {currentHintStep === 3 && (
                 <>
-                  <p className="text-xs font-semibold text-zinc-900 dark:text-white">Example:</p>
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-white">First puzzle assist:</p>
                   <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    If you move a "3" to be in line with a "5" and a "2", you get 3 + 5 + 2 = 10 points.
+                    {solutionLabel
+                      ? `For this first puzzle, try ${solutionLabel}.`
+                      : 'Use the direction buttons to test the line you selected.'}
                   </p>
                 </>
               )}
@@ -154,7 +163,7 @@ const PuzzleGuide = ({ gameState, onClose, onHintAccepted }) => {
                   <p className="text-xs font-semibold text-zinc-900 dark:text-white">Remember:</p>
                   <ul className="text-xs text-zinc-600 dark:text-zinc-400 space-y-1 list-disc list-inside">
                     <li>Only ONE move allowed per puzzle</li>
-                    <li>Faster solutions earn more coins</li>
+                    <li>The target can match any row or column after the move</li>
                     <li>Puzzles get harder as you progress</li>
                   </ul>
                 </>

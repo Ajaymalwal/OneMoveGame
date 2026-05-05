@@ -12,31 +12,31 @@ const OnboardingTour = ({ onComplete }) => {
     {
       icon: 'games',
       title: 'Welcome to One Move Game!',
-      description: 'Solve chess puzzles in a single move. The faster you solve, the better!',
+      description: 'Solve number puzzles with exactly one row or column rotation.',
       highlight: null
     },
     {
       icon: 'touch_app',
       title: 'How to Play',
-      description: 'Click or tap on the chess board to make your move. You have one move to solve the puzzle.',
+      description: 'Choose Row or Column, pick the line, then rotate it once in the direction you want.',
       highlight: 'board'
     },
     {
       icon: 'access_time',
       title: 'Time Challenge',
-      description: 'You have 60 seconds to solve each puzzle. The faster you solve, the more coins you earn!',
+      description: 'The first puzzle gives you extra time to learn. Later puzzles become faster and trickier.',
       highlight: 'timer'
     },
     {
       icon: 'trending_up',
       title: 'Level Up',
-      description: 'Complete puzzles to level up and unlock weekly and monthly leaderboards for better rewards.',
+      description: 'Clear levels to unlock leaderboards, daily rewards, and better prize paths.',
       highlight: null
     },
     {
       icon: 'emoji_events',
       title: 'Earn Rewards',
-      description: 'Win coins, tickets, and TON tokens. Climb the leaderboards and access exclusive rewards.',
+      description: 'Win coins, tickets, and TON rewards. Hints and retries help when a puzzle gets tough.',
       highlight: null
     }
   ]
@@ -192,7 +192,7 @@ const OnboardingTour = ({ onComplete }) => {
 
         {/* Fun fact */}
         <p className="text-xs text-zinc-500 dark:text-zinc-500 text-center mt-6 italic">
-          💡 Solve puzzles faster to earn bonus coins!
+          Tip: make any row or column equal the target number.
         </p>
       </div>
     </div>

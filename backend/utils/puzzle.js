@@ -127,6 +127,10 @@ const getNumberRange = (level) => {
 };
 
 const generateTarget = (level, randomFn) => {
+  if (level === 1) return 10;
+  if (level === 2) return 10 + Math.floor(randomFn() * 3);
+  if (level === 3) return 11 + Math.floor(randomFn() * 3);
+
   if (level <= 5) {
     const baseTarget = 10 + Math.floor((level - 1) / 2) * 2;
     const variance = Math.floor(randomFn() * 4) - 2;
@@ -203,7 +207,21 @@ const applyReverseMove = (grid, move) => {
   });
 };
 
+const getStarterPuzzle = () => ({
+  grid: [
+    [5, 3, 5, 3],
+    [5, 4, 4, 2],
+    [5, 1, 2, 5],
+    [4, 4, 5, 5]
+  ],
+  target: 10,
+  level: 1,
+  solution: { type: 'column', index: 3, direction: 'down' }
+});
+
 export const generatePuzzle = (level = 1, randomFn = Math.random) => {
+  if (level === 1) return getStarterPuzzle();
+
   const target = generateTarget(level, randomFn);
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {

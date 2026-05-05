@@ -204,35 +204,27 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
     }
   }
 
-  const refreshProfileCoins = async () => {
-    try {
-      const response = await userAPI.getProfile()
-      if (response?.data?.coins !== undefined) {
-        onCoinsChange(response.data.coins)
-      }
-    } catch (err) {
-      console.warn('Error refreshing profile:', err)
-    }
-  }
-
   const handleAdTaskReward = async () => {
     setAdTaskLoading(true)
     setError(null)
     try {
-      await showRewardedAd()
+      await showRewardedAd({ requestVar: 'tasks_ad_reward' })
 
       if (import.meta.env.PROD) {
-        setAdTaskInfo((prev) => ({
-          remaining: prev.remaining !== null
-            ? Math.max(0, prev.remaining - 1)
-            : prev.remaining,
-          dailyLimit: prev.dailyLimit ?? adTaskDailyLimit
-        }))
-        alert('✅ Ad watched. Reward will be added shortly.')
+        alert('Ad watched. Reward will be added shortly.')
         setTimeout(async () => {
-          await refreshProfileCoins()
-          await fetchAdStatus()
-        }, 2000)
+          try {
+            const [profileResponse] = await Promise.all([
+              userAPI.getProfile(),
+              fetchAdStatus()
+            ])
+            if (profileResponse?.data?.coins !== undefined) {
+              onCoinsChange(profileResponse.data.coins)
+            }
+          } catch (refreshError) {
+            console.warn('Error refreshing ad reward status:', refreshError)
+          }
+        }, 2500)
         return
       }
 
@@ -250,11 +242,11 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
           adTaskInfo: nextAdTaskInfo,
           dailyActiveInfo
         })
-        alert(`🎉 You earned ${response.data.rewardEarned} coins!`)
+        alert(`You earned ${response.data.rewardEarned} coins!`)
       }
     } catch (err) {
       console.error('Error claiming ad task reward:', err)
-      setError(err.response?.data?.message || 'Daily ad limit reached')
+      setError(err.response?.data?.message || err.message || 'Ad reward failed')
     } finally {
       setAdTaskLoading(false)
     }

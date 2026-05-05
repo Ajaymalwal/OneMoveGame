@@ -202,6 +202,10 @@ const getNumberRange = (level) => {
 
 // Generate target based on difficulty level
 const generateTarget = (level) => {
+  if (level === 1) return 10
+  if (level === 2) return 10 + Math.floor(Math.random() * 3)
+  if (level === 3) return 11 + Math.floor(Math.random() * 3)
+
   if (level <= 5) {
     const baseTarget = 10 + Math.floor((level - 1) / 2) * 2
     const variance = Math.floor(Math.random() * 4) - 2
@@ -323,8 +327,22 @@ const applyReverseMove = (grid, move) => {
   return applyMove(grid, reverseMove)
 }
 
+const getStarterPuzzle = () => ({
+  grid: [
+    [5, 3, 5, 3],
+    [5, 4, 4, 2],
+    [5, 1, 2, 5],
+    [4, 4, 5, 5]
+  ],
+  target: 10,
+  level: 1,
+  solution: { type: 'column', index: 3, direction: 'down' }
+})
+
 // Main puzzle generation function with level-based difficulty
 export const generatePuzzle = (level = 1) => {
+  if (level === 1) return getStarterPuzzle()
+
   const target = generateTarget(level)
   
   if (process.env.NODE_ENV === 'development') {

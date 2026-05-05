@@ -181,6 +181,7 @@ const App = () => {
 
   useEffect(() => {
     if (loading || !isAuthenticated || showOnboarding) return
+    if ((user?.currentLevel || 1) <= 3) return
 
     const settings = getIntervalAdSettings()
     if (!settings.enabled) return
@@ -188,6 +189,10 @@ const App = () => {
     return startIntervalAds({
       intervalMs: settings.intervalMs,
       initialDelayMs: settings.initialDelayMs,
+      requestVar: () => {
+        const { currentScreen: screen, currentTab: tab } = intervalAdStateRef.current
+        return `interval_${screen}_${tab}`
+      },
       shouldShow: () => {
         const { currentScreen: screen } = intervalAdStateRef.current
         return screen !== 'game' && screen !== 'dailyPuzzle' && screen !== 'adminPayouts' && screen !== 'adminDashboard'
@@ -206,7 +211,7 @@ const App = () => {
         })
       }
     })
-  }, [loading, isAuthenticated, showOnboarding])
+  }, [loading, isAuthenticated, showOnboarding, user?.currentLevel])
 
   useEffect(() => {
     const retryStateKey = getScopedStorageKey(retryStateKeyBase)
@@ -711,6 +716,7 @@ const App = () => {
       puzzleStartedAt: Date.now(),
       lastMove: null,
       hintUsed: false,
+      freeHintUsed: false,
       solutionAdViewed: false,
       currentLevel: level,
       moveCount: 0,

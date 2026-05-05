@@ -50,8 +50,23 @@ const GameScreen = ({
   const timeoutNotifiedRef = useRef(false)
 
   const timeLimitSeconds = useMemo(() => (
-    config?.timers?.gameTimeLimitSeconds ?? 60
-  ), [config])
+    gameState?.currentLevel === 1
+      ? Math.max(120, config?.timers?.gameTimeLimitSeconds ?? 60)
+      : config?.timers?.gameTimeLimitSeconds ?? 60
+  ), [config, gameState?.currentLevel])
+
+  const solution = useMemo(() => {
+    if (puzzleValidation?.solution) return puzzleValidation.solution
+    const validation = validatePuzzle(gameState.grid, gameState.target)
+    return validation?.solution || null
+  }, [gameState.grid, gameState.target, puzzleValidation])
+
+  const solutionLineLabel = useMemo(() => {
+    if (!solution) return ''
+    const line = solution.type === 'row' ? 'Row' : 'Column'
+    const index = Number.isInteger(solution.index) ? solution.index + 1 : '?'
+    return `${line} ${index}`
+  }, [solution])
 
   // Check puzzle validity on mount and when grid changes
   useEffect(() => {
@@ -176,15 +191,22 @@ const GameScreen = ({
   }
 
   const getSolution = () => {
-    if (puzzleValidation?.solution) return puzzleValidation.solution
-    const validation = validatePuzzle(gameState.grid, gameState.target)
-    return validation?.solution || null
+    return solution
   }
 
   const handleHint = () => {
     const solution = getSolution()
     if (!solution) return
     if (isHintPurchasing) return
+    if (gameState.currentLevel === 1 && !gameState.freeHintUsed) {
+      setGameState(prev => ({
+        ...prev,
+        freeHintUsed: true
+      }))
+      setHintMessage(`Free hint: start with ${solutionLineLabel}.`)
+      trackEvent('first_level_free_hint', { level: gameState.currentLevel })
+      return
+    }
     setIsHintPurchasing(true)
     userAPI.purchaseItem('main_hint_t1', 'coins', { source: 'game_hint' })
       .then((response) => {
@@ -234,7 +256,7 @@ const GameScreen = ({
     const solution = getSolution()
     if (!solution) return
     try {
-      await showInterstitialAd()
+      await showInterstitialAd({ requestVar: 'main_show_solution' })
       setGameState(prev => ({
         ...prev,
         solutionAdViewed: true
@@ -297,7 +319,7 @@ const GameScreen = ({
     trackEvent('retry_ad_small', { level: gameState.currentLevel })
     setIsTimeoutRetrying(true)
     try {
-      await showSmallAd()
+      await showSmallAd({ requestVar: 'timeout_retry' })
       setTimedOut(false)
       setMoveExecuted(false)
       setTimeLeft(timeLimitSeconds)
@@ -375,6 +397,7 @@ const GameScreen = ({
       {showPuzzleGuide && (
         <PuzzleGuide
           gameState={gameState}
+          solution={solution}
           onClose={() => setShowPuzzleGuide(false)}
           onHintAccepted={() => setShowPuzzleGuide(false)}
         />
@@ -518,7 +541,11 @@ const GameScreen = ({
               disabled={isHintPurchasing}
               className="px-4 py-2 rounded-xl bg-white dark:bg-surface-dark border border-zinc-200 dark:border-white/10 text-xs font-bold text-zinc-700 dark:text-zinc-300 hover:border-primary transition-colors"
             >
-              {isHintPurchasing ? 'Buying Hint...' : 'Hint (Coins/Stars/TON)'}
+              {isHintPurchasing
+                ? 'Buying Hint...'
+                : gameState.currentLevel === 1 && !gameState.freeHintUsed
+                  ? 'Free Hint'
+                  : 'Hint (Coins/Stars/TON)'}
             </button>
             <button
               onClick={handleShowSolutionPurchase}
@@ -537,6 +564,11 @@ const GameScreen = ({
           {hintMessage && (
             <p className="text-xs text-zinc-500 dark:text-zinc-400 text-center">
               {hintMessage}
+            </p>
+          )}
+          {gameState.currentLevel === 1 && !hintMessage && solutionLineLabel && (
+            <p className="text-xs font-semibold text-primary text-center">
+              First puzzle assist: try checking {solutionLineLabel}.
             </p>
           )}
         </div>

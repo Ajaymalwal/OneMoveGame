@@ -8,6 +8,7 @@ import Achievement from '../models/Achievement.js';
 import SuspiciousLog from '../models/SuspiciousLog.js';
 import EconomyTransaction from '../models/EconomyTransaction.js';
 import StarsTopup from '../models/StarsTopup.js';
+import AdEvent from '../models/AdEvent.js';
 import { protect, requireAdmin, requireInternalOrAdmin, isAdminUser } from '../middleware/auth.js';
 import { createStarsInvoiceLink } from '../services/telegramBot.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
@@ -212,6 +213,27 @@ const logSuspicious = async (req, user, reason, context = {}) => {
     });
   } catch (error) {
     console.warn('Suspicious log failed:', error);
+  }
+};
+
+const logClientAdRewardEvent = async (req, user, status, context = {}) => {
+  try {
+    await AdEvent.create({
+      telegramId: getTelegramId(user),
+      userId: user?._id || null,
+      network: 'monetag',
+      eventName: 'client_rewarded_ad',
+      status,
+      rewardCoins: context.rewardCoins || 0,
+      reportedReward: null,
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+      params: {
+        source: context.source || 'client_claim'
+      }
+    });
+  } catch (error) {
+    console.warn('Client ad event log failed:', error);
   }
 };
 
@@ -1017,8 +1039,8 @@ router.post('/complete-task', protect, async (req, res) => {
  */
 router.post('/ad-task/reward', protect, async (req, res) => {
   try {
-    if (process.env.NODE_ENV === 'production') {
-      return res.status(410).json({ message: 'Use Monetag postback in production' });
+    if (process.env.NODE_ENV === 'production' && process.env.CLIENT_AD_REWARD_CLAIMS_ENABLED !== 'true') {
+      return res.status(410).json({ message: 'Use Monetag valued postback in production' });
     }
 
     const dailyLimit = getNumber(process.env.AD_TASK_DAILY_LIMIT, 5);
@@ -1041,6 +1063,7 @@ router.post('/ad-task/reward', protect, async (req, res) => {
     }
 
     if (user.adTaskStats.dailyCount >= dailyLimit) {
+      await logClientAdRewardEvent(req, user, 'limit_reached');
       return res.status(400).json({ message: 'Daily ad task limit reached' });
     }
 
@@ -1048,6 +1071,7 @@ router.post('/ad-task/reward', protect, async (req, res) => {
       const elapsed = Date.now() - new Date(user.adTaskStats.lastClaimedAt).getTime();
       if (elapsed < minIntervalMs) {
         await logSuspicious(req, user, 'ad_reward_too_fast', { elapsed, minIntervalMs });
+        await logClientAdRewardEvent(req, user, 'too_fast');
         return res.status(429).json({ message: 'Please wait before claiming again' });
       }
     }
@@ -1059,6 +1083,9 @@ router.post('/ad-task/reward', protect, async (req, res) => {
     if (reward) {
       await updateCoinLeaderboards(user, reward);
     }
+    await logClientAdRewardEvent(req, user, 'rewarded', {
+      rewardCoins: reward
+    });
 
     res.json({
       success: true,

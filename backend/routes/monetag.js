@@ -15,6 +15,12 @@ const getParam = (req, name) => req.query?.[name] ?? req.body?.[name];
 
 const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
+const isPlaceholderValue = (value) => {
+  if (value === undefined || value === null) return true;
+  const normalized = String(value).trim();
+  return !normalized || /^\{.+\}$/.test(normalized);
+};
+
 const getSafeParams = (req) => {
   const secretParamName = process.env.MONETAG_POSTBACK_SECRET_PARAM || 'token';
   const params = { ...(req.query || {}), ...(req.body || {}) };
@@ -38,8 +44,39 @@ const logSuspicious = async (req, user, reason, context = {}) => {
 
 const resolveTelegramId = (req) => {
   const paramName = process.env.MONETAG_USER_ID_PARAM || 'telegram_id';
-  const direct = getParam(req, paramName);
-  return direct || getParam(req, 'telegramId') || getParam(req, 'user_id') || null;
+  const candidates = [
+    getParam(req, paramName),
+    getParam(req, 'telegramId'),
+    getParam(req, 'telegram_id'),
+    getParam(req, 'user_id'),
+    getParam(req, 'userId'),
+    getParam(req, 'sub_id'),
+    getParam(req, 'subid'),
+    getParam(req, 'subId')
+  ];
+  return candidates.find((value) => !isPlaceholderValue(value)) || null;
+};
+
+const resolveEventName = (req) => {
+  const candidates = [
+    getParam(req, 'event'),
+    getParam(req, 'event_type'),
+    getParam(req, 'eventName'),
+    getParam(req, 'type'),
+    getParam(req, 'status')
+  ];
+  const value = candidates.find((candidate) => !isPlaceholderValue(candidate));
+  return value ? String(value).trim().toLowerCase() : '';
+};
+
+const resolveRewardEventType = (req) => {
+  const candidates = [
+    getParam(req, 'reward_event_type'),
+    getParam(req, 'value'),
+    getParam(req, 'rewardValue')
+  ];
+  const value = candidates.find((candidate) => !isPlaceholderValue(candidate));
+  return value ? String(value).trim().toLowerCase() : '';
 };
 
 const logAdEvent = async (req, user, status, context = {}) => {
@@ -72,20 +109,30 @@ const verifySecret = (req) => {
 const handlePostback = async (req, res) => {
   if (!verifySecret(req)) {
     await logAdEvent(req, null, 'invalid_secret', {
-      eventName: String(getParam(req, 'event') || '').toLowerCase()
+      eventName: resolveEventName(req)
     });
     return res.status(403).json({ ok: false, reason: 'invalid_secret' });
   }
 
-  const eventName = String(getParam(req, 'event') || '').toLowerCase();
+  const eventName = resolveEventName(req);
+  const rewardEventType = resolveRewardEventType(req);
   const allowedEvents = (process.env.MONETAG_REWARD_EVENTS || 'impression,click')
     .split(',')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
 
-  if (eventName && !allowedEvents.includes(eventName)) {
+  if (!eventName || !allowedEvents.includes(eventName)) {
     await logAdEvent(req, null, 'ignored_event', { eventName });
     return res.status(200).json({ ok: true, status: 'ignored_event' });
+  }
+
+  if (rewardEventType !== 'valued') {
+    await logAdEvent(req, null, 'ignored_event', { eventName });
+    return res.status(200).json({
+      ok: true,
+      status: 'ignored_event',
+      reason: rewardEventType || 'missing_reward_event_type'
+    });
   }
 
   const telegramId = resolveTelegramId(req);
