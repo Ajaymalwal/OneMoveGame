@@ -13,9 +13,21 @@ const getNumberEnv = (value, fallback) => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
-const createAdRequestId = (type) => {
+const normalizeRequestIdPart = (value) => {
+  if (!value) return '';
+  return String(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+};
+
+const createAdRequestId = (type, requestVar) => {
   const randomPart = Math.random().toString(36).slice(2, 10);
-  return `${type}_${Date.now()}_${randomPart}`;
+  const requestPart = normalizeRequestIdPart(requestVar);
+  return requestPart
+    ? `${type}_${requestPart}_${Date.now()}_${randomPart}`
+    : `${type}_${Date.now()}_${randomPart}`;
 };
 
 const getMonetagFunctionForType = (type) => {
@@ -29,7 +41,7 @@ export const showAd = async ({ type = 'rewarded', sdkFunction, requestVar, ymid 
   const resolvedFunction = sdkFunction || getMonetagFunctionForType(type);
   const monetagFn = resolvedFunction ? window[resolvedFunction] : undefined;
   const payload = {
-    ymid: ymid || createAdRequestId(type)
+    ymid: ymid || createAdRequestId(type, requestVar)
   };
 
   if (requestVar) {

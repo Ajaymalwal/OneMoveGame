@@ -79,6 +79,33 @@ const resolveRewardEventType = (req) => {
   return value ? String(value).trim().toLowerCase() : '';
 };
 
+const normalizePlacementValue = (value) => {
+  if (isPlaceholderValue(value)) return '';
+  return String(value).trim().toLowerCase();
+};
+
+const getAllowedRewardedYmidPrefixes = () => {
+  const raw = process.env.MONETAG_REWARDED_YMID_PREFIXES || 'rewarded_tasks_ad_reward_,rewarded_';
+  return raw
+    .split(',')
+    .map((value) => normalizePlacementValue(value))
+    .filter(Boolean);
+};
+
+const isRewardedTaskPlacement = (req) => {
+  const requestVar = normalizePlacementValue(
+    getParam(req, 'requestVar') ||
+    getParam(req, 'request_var') ||
+    getParam(req, 'requestvar')
+  );
+  const ymid = normalizePlacementValue(getParam(req, 'ymid'));
+
+  if (requestVar === 'tasks_ad_reward') return true;
+  if (!ymid) return false;
+
+  return getAllowedRewardedYmidPrefixes().some((prefix) => ymid.startsWith(prefix));
+};
+
 const logAdEvent = async (req, user, status, context = {}) => {
   try {
     await AdEvent.create({
@@ -132,6 +159,18 @@ const handlePostback = async (req, res) => {
       ok: true,
       status: 'ignored_event',
       reason: rewardEventType || 'missing_reward_event_type'
+    });
+  }
+
+  if (!isRewardedTaskPlacement(req)) {
+    await logAdEvent(req, null, 'ignored_event', {
+      eventName,
+      telegramId: resolveTelegramId(req)
+    });
+    return res.status(200).json({
+      ok: true,
+      status: 'ignored_event',
+      reason: 'non_rewarded_task_placement'
     });
   }
 
