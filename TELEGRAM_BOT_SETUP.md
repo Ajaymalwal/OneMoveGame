@@ -63,10 +63,11 @@ Every day at 8:00 AM UTC, all users receive:
 - Shows total user count
 - Lists available admin commands
 
-**`/dailybroadcast`** or **`/senddaily`** - Send daily broadcast on-demand
-- Sends the daily reminder message to all users immediately
+**`/dailybroadcast`** or **`/senddaily`** - Send leaderboard reminders on-demand
+- Sends reminders to users eligible for weekly/monthly leaderboards
+- Sends reminders to inactive users with a win-bonus offer
 - Bypasses the scheduled time
-- Shows delivery statistics (sent count, failed count)
+- Shows delivery statistics (weekly, monthly, inactive counts)
 - Example: `/dailybroadcast` or `/senddaily`
 - Note: The scheduler keeps running as usual
 

@@ -1482,23 +1482,23 @@ export const initTelegramBot = () => {
       }
 
       try {
-        await bot.sendMessage(chatId, '📢 Sending daily broadcast to all users...');
+        await bot.sendMessage(chatId, '📢 Sending leaderboard & engagement reminders to eligible users...');
 
-        const result = await sendDailyBroadcast();
+        const result = await sendEngagementMessages();
 
         await bot.sendMessage(
           chatId,
-          `✅ *Daily Broadcast Sent*\n\n` +
-          `Sent: ${result.sent}\n` +
-          `Failed: ${result.failed}${result.error ? `\n\nError: ${result.error}` : ''}`,
+          `✅ *Engagement Broadcast Sent*\n\n` +
+          `Weekly reminders: ${result.weekly}\n` +
+          `Monthly reminders: ${result.monthly}\n` +
+          `Inactive user reminders: ${result.inactive}`,
           { parse_mode: 'Markdown' }
         );
 
         logger.info({
           telegramId,
-          sent: result.sent,
-          failed: result.failed
-        }, 'Admin sent daily broadcast on-demand');
+          sent: result,
+        }, 'Admin sent engagement broadcast on-demand');
       } catch (error) {
         logger.error({ err: sanitizeError(error), chatId }, 'Error in /dailybroadcast command');
         await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
