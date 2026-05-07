@@ -197,16 +197,16 @@ const AdminDashboardScreen = ({ onBack }) => {
       setTasksError('Title is required')
       return
     }
-    if (formData.reward < 1) {
-      setTasksError('Reward must be at least 1')
+    if (formData.reward <= 0) {
+      setTasksError('Reward must be greater than 0')
       return
     }
     if (formData.type === 'channel' && !formData.channelUsername?.trim()) {
-      setTasksError('Channel username is required for channel tasks')
+      setTasksError('Channel username or invite link is required for channel tasks')
       return
     }
     if (formData.type === 'group' && !formData.groupUsername?.trim()) {
-      setTasksError('Group username is required for group tasks')
+      setTasksError('Group username or invite link is required for group tasks')
       return
     }
     if (formData.type === 'miniapp' && !formData.miniappUrl?.trim()) {
@@ -262,16 +262,16 @@ const AdminDashboardScreen = ({ onBack }) => {
       setTasksError('Title is required')
       return
     }
-    if (formData.reward < 1) {
-      setTasksError('Reward must be at least 1')
+    if (formData.reward <= 0) {
+      setTasksError('Reward must be greater than 0')
       return
     }
     if (formData.type === 'channel' && !formData.channelUsername?.trim()) {
-      setTasksError('Channel username is required for channel tasks')
+      setTasksError('Channel username or invite link is required for channel tasks')
       return
     }
     if (formData.type === 'group' && !formData.groupUsername?.trim()) {
-      setTasksError('Group username is required for group tasks')
+      setTasksError('Group username or invite link is required for group tasks')
       return
     }
     if (formData.type === 'miniapp' && !formData.miniappUrl?.trim()) {
@@ -706,10 +706,11 @@ const AdminDashboardScreen = ({ onBack }) => {
                   <div className="grid grid-cols-2 gap-3">
                     <input
                       type="number"
-                      placeholder="Reward (coins)"
-                      min="1"
+                      placeholder="Reward"
+                      min="0.001"
+                      step="0.001"
                       value={formData.reward}
-                      onChange={(e) => setFormData({ ...formData, reward: Math.max(1, Number(e.target.value)) })}
+                      onChange={(e) => setFormData({ ...formData, reward: Number(e.target.value) || '' })}
                       className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
                     />
                     <select
@@ -735,7 +736,7 @@ const AdminDashboardScreen = ({ onBack }) => {
                   {formData.type === 'channel' && (
                     <input
                       type="text"
-                      placeholder="Channel Username (e.g., myChannel)"
+                      placeholder="Channel Username or Invite Link (e.g., @myChannel or https://t.me/+AbCd123...)"
                       value={formData.channelUsername}
                       onChange={(e) => setFormData({ ...formData, channelUsername: e.target.value })}
                       className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
@@ -745,7 +746,7 @@ const AdminDashboardScreen = ({ onBack }) => {
                   {formData.type === 'group' && (
                     <input
                       type="text"
-                      placeholder="Group Username (e.g., myGroup)"
+                      placeholder="Group Username or Invite Link (e.g., @myGroup or https://t.me/+AbCd123...)"
                       value={formData.groupUsername}
                       onChange={(e) => setFormData({ ...formData, groupUsername: e.target.value })}
                       className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"

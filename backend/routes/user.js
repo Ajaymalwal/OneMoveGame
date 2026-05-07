@@ -167,9 +167,18 @@ const getTelegramId = (user) => (user.telegramId ? String(user.telegramId) : nul
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 
-const normalizeChatId = (username) => {
-  if (!username) return null;
-  return username.startsWith('@') ? username : `@${username}`;
+const normalizeChatId = (input) => {
+  if (!input) return null;
+  
+  // If it's already a link, try to extract the identifier
+  if (input.startsWith('http')) {
+    // For https://t.me/+abc123 or https://t.me/joinchat/abc123 links, just return as is for now
+    // Telegram API should handle these
+    return input;
+  }
+  
+  // For username format, add @ if not present
+  return input.startsWith('@') ? input : `@${input}`;
 };
 
 const verifyTelegramMembership = async (chatUsername, telegramId) => {

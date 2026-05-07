@@ -261,11 +261,13 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
     try {
       // Handle different task types
       if (task.type === 'channel' && task.channelUsername) {
-        // Open Telegram channel
-        window.open(`https://t.me/${task.channelUsername}`, '_blank')
+        // Open Telegram channel - support both username and full links
+        const link = task.channelUsername.startsWith('http') ? task.channelUsername : `https://t.me/${task.channelUsername.replace(/^@/, '')}`
+        window.open(link, '_blank')
       } else if (task.type === 'group' && task.groupUsername) {
-        // Open Telegram group
-        window.open(`https://t.me/${task.groupUsername}`, '_blank')
+        // Open Telegram group - support both username and full links
+        const link = task.groupUsername.startsWith('http') ? task.groupUsername : `https://t.me/${task.groupUsername.replace(/^@/, '')}`
+        window.open(link, '_blank')
       } else if (task.type === 'miniapp' && task.miniappUrl) {
         // Open mini app
         window.open(task.miniappUrl, '_blank')
