@@ -33,8 +33,8 @@ router.post('/', protect, requireAdmin, async (req, res) => {
       return res.status(400).json({ message: 'Title, type, and reward are required' });
     }
 
-    if (reward <= 0) {
-      return res.status(400).json({ message: 'Reward must be greater than 0' });
+    if (reward < 0) {
+      return res.status(400).json({ message: 'Reward cannot be negative' });
     }
 
     const task = await Task.create({
@@ -71,8 +71,8 @@ router.put('/:id', protect, requireAdmin, async (req, res) => {
       return res.status(404).json({ message: 'Task not found' });
     }
 
-    if (reward !== undefined && reward !== null && reward <= 0) {
-      return res.status(400).json({ message: 'Reward must be greater than 0' });
+    if (reward !== undefined && reward !== null && reward < 0) {
+      return res.status(400).json({ message: 'Reward cannot be negative' });
     }
 
     task.title = title || task.title;

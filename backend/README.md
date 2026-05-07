@@ -133,6 +133,7 @@ Admin Telegram IDs are configured with `TELEGRAM_ADMIN_IDS` (comma-separated IDs
 - `/precheck` - Check TON payout readiness (wallet state, balance, config)
 - `/stats` - View payout and user counters
 - `/brodcast <message>` - Broadcast message to all users with saved Telegram chat IDs
+- `/dailybroadcast` or `/senddaily` - Send daily reminder broadcast on-demand (scheduler keeps running)
 
 ### Task Creation Command
 

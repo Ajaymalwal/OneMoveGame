@@ -63,6 +63,13 @@ Every day at 8:00 AM UTC, all users receive:
 - Shows total user count
 - Lists available admin commands
 
+**`/dailybroadcast`** or **`/senddaily`** - Send daily broadcast on-demand
+- Sends the daily reminder message to all users immediately
+- Bypasses the scheduled time
+- Shows delivery statistics (sent count, failed count)
+- Example: `/dailybroadcast` or `/senddaily`
+- Note: The scheduler keeps running as usual
+
 ### Authorization
 
 Admin commands require your Telegram ID to be in the `TELEGRAM_ADMIN_IDS` environment variable. Multiple admins can be added using comma-separated IDs:

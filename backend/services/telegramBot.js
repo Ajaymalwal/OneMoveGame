@@ -1471,6 +1471,40 @@ export const initTelegramBot = () => {
       }
     });
 
+    // Admin: /dailybroadcast and /senddaily command - Send daily broadcast on-demand
+    bot.onText(/\/(?:dailybroadcast|senddaily)/, async (msg) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        await bot.sendMessage(chatId, '📢 Sending daily broadcast to all users...');
+
+        const result = await sendDailyBroadcast();
+
+        await bot.sendMessage(
+          chatId,
+          `✅ *Daily Broadcast Sent*\n\n` +
+          `Sent: ${result.sent}\n` +
+          `Failed: ${result.failed}${result.error ? `\n\nError: ${result.error}` : ''}`,
+          { parse_mode: 'Markdown' }
+        );
+
+        logger.info({
+          telegramId,
+          sent: result.sent,
+          failed: result.failed
+        }, 'Admin sent daily broadcast on-demand');
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId }, 'Error in /dailybroadcast command');
+        await bot.sendMessage(chatId, `❌ Error: ${error.message}`);
+      }
+    });
+
     if (useWebhook) {
       const secretToken = process.env.TELEGRAM_WEBHOOK_SECRET || undefined;
       bot.setWebHook(webhookUrl, secretToken ? { secret_token: secretToken } : undefined)

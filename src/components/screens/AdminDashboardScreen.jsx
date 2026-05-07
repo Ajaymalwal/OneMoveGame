@@ -262,8 +262,8 @@ const AdminDashboardScreen = ({ onBack }) => {
       setTasksError('Title is required')
       return
     }
-    if (formData.reward <= 0) {
-      setTasksError('Reward must be greater than 0')
+    if (formData.reward < 0) {
+      setTasksError('Reward cannot be negative')
       return
     }
     if (formData.type === 'channel' && !formData.channelUsername?.trim()) {
@@ -707,7 +707,7 @@ const AdminDashboardScreen = ({ onBack }) => {
                     <input
                       type="number"
                       placeholder="Reward"
-                      min="0.001"
+                      min="0"
                       step="0.001"
                       value={formData.reward}
                       onChange={(e) => setFormData({ ...formData, reward: Number(e.target.value) || '' })}
