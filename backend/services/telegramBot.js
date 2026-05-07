@@ -4,6 +4,7 @@ import Task from '../models/Task.js';
 import TonPayout from '../models/TonPayout.js';
 import StarsTopup from '../models/StarsTopup.js';
 import EconomyTransaction from '../models/EconomyTransaction.js';
+import LeaderboardEntry from '../models/LeaderboardEntry.js';
 import pino from 'pino';
 import {
   isToncenterConfigured,
@@ -29,6 +30,8 @@ let bot = null;
 const lastAlertAt = new Map();
 let dailyBroadcastTimer = null;
 let dailyBroadcastSchedulerStarted = false;
+let engagementMessageTimer = null;
+let engagementMessageSchedulerStarted = false;
 const BOT_TASK_TYPES = new Set(['channel', 'group', 'miniapp', 'video', 'custom']);
 
 const getTonPayoutMode = () => process.env.TON_PAYOUT_MODE || 'manual';
@@ -45,6 +48,11 @@ const getExistingUserWinBonusWindowHours = () => {
   return Number.isFinite(value) ? Math.max(1, value) : 24;
 };
 
+const getBooleanEnv = (value, fallback = false) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(String(value).trim().toLowerCase());
+};
+
 const getBroadcastTimeZone = () => process.env.TELEGRAM_BROADCAST_TIMEZONE || 'Asia/Kolkata';
 
 const getBroadcastHour = () => {
@@ -57,6 +65,41 @@ const getBroadcastMinute = () => {
   const value = Number.parseInt(process.env.TELEGRAM_BROADCAST_MINUTE || '0', 10);
   if (!Number.isFinite(value)) return 0;
   return Math.min(59, Math.max(0, value));
+};
+
+const getEngagementMessageHour = () => {
+  const fallback = Math.min(23, getBroadcastHour() + 1);
+  const value = Number.parseInt(process.env.TELEGRAM_ENGAGEMENT_MESSAGE_HOUR || String(fallback), 10);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(23, Math.max(0, value));
+};
+
+const getEngagementMessageMinute = () => {
+  const value = Number.parseInt(process.env.TELEGRAM_ENGAGEMENT_MESSAGE_MINUTE || '30', 10);
+  if (!Number.isFinite(value)) return 30;
+  return Math.min(59, Math.max(0, value));
+};
+
+const getEngagementBatchLimit = () => {
+  const value = Number.parseInt(process.env.TELEGRAM_ENGAGEMENT_BATCH_LIMIT || '200', 10);
+  return Number.isFinite(value) ? Math.min(1000, Math.max(1, value)) : 200;
+};
+
+const getEngagementSendDelayMs = () => {
+  const value = Number.parseInt(process.env.TELEGRAM_ENGAGEMENT_SEND_DELAY_MS || '75', 10);
+  return Number.isFinite(value) ? Math.min(1000, Math.max(0, value)) : 75;
+};
+
+const getCooldownDate = (hours) => new Date(Date.now() - Math.max(1, hours) * 60 * 60 * 1000);
+
+const getEngagementCooldownHours = (envName, fallbackHours) => {
+  const value = Number.parseInt(process.env[envName] || String(fallbackHours), 10);
+  return Number.isFinite(value) ? Math.max(1, value) : fallbackHours;
+};
+
+const getInactiveReminderDays = () => {
+  const value = Number.parseInt(process.env.TELEGRAM_INACTIVE_REMINDER_DAYS || '3', 10);
+  return Number.isFinite(value) ? Math.max(1, value) : 3;
 };
 
 const getTimePartsInZone = (date, timeZone) => {
@@ -880,6 +923,29 @@ export const initTelegramBot = () => {
       }
     });
 
+    // Admin: /runengagement command - trigger engagement messages on-demand
+    bot.onText(/\/runengagement(?:\s+(.*))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+
+      if (!isAdmin(telegramId)) {
+        await bot.sendMessage(chatId, '❌ Unauthorized. Admin access only.');
+        return;
+      }
+
+      try {
+        await bot.sendMessage(chatId, '⏳ Triggering engagement job now...');
+        const result = await sendEngagementMessages();
+        await bot.sendMessage(chatId,
+          `✅ Engagement job completed.\nWeekly: ${result.weekly}\nMonthly: ${result.monthly}\nInactive: ${result.inactive}`
+        );
+        logger.info({ telegramId, result }, 'Admin triggered engagement job');
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), telegramId }, 'Admin run engagement failed');
+        await bot.sendMessage(chatId, `❌ Error running engagement job: ${error.message}`);
+      }
+    });
+
     // Admin: /process command
     bot.onText(/\/process(?:\s+(\d+))?/, async (msg, match) => {
       const chatId = msg.chat.id;
@@ -1578,6 +1644,228 @@ export const scheduleDailyBroadcast = () => {
 };
 
 /**
+ * Send engagement messages: leaderboard reminders and inactive win-bonus offers
+ */
+export const sendEngagementMessages = async () => {
+  if (!bot) {
+    logger.warn('Bot not initialized, skipping engagement messages');
+    return { weekly: 0, monthly: 0, inactive: 0 };
+  }
+
+  const now = new Date();
+  const batchLimit = getEngagementBatchLimit();
+  const delayMs = getEngagementSendDelayMs();
+
+  // helpers for period keys
+  const getIsoWeek = (date = new Date()) => {
+    const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return { year: d.getUTCFullYear(), week: weekNo };
+  };
+
+  const getPeriodKey = (type, date = new Date()) => {
+    if (type === 'weekly') {
+      const { year, week } = getIsoWeek(date);
+      return `${year}-${String(week).padStart(2, '0')}`;
+    }
+    if (type === 'monthly') {
+      const year = date.getUTCFullYear();
+      const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+      return `${year}-${month}`;
+    }
+    return null;
+  };
+
+  let weeklyCount = 0;
+  let monthlyCount = 0;
+  let inactiveCount = 0;
+
+  try {
+    // WEEKLY reminders
+    const weekKey = getPeriodKey('weekly');
+    const weeklyCooldownH = getEngagementCooldownHours('TELEGRAM_ENGAGEMENT_COOLDOWN_WEEKLY_HOURS', 24);
+    const weeklyQuery = {
+      telegramChatId: { $exists: true, $ne: null },
+      currentLevel: { $gte: Number(process.env.WEEKLY_MIN_LEVEL || 5) },
+      tickets: { $gte: Number(process.env.WEEKLY_ENTRY_TICKETS || 2) },
+      createdAt: { $lte: new Date(Date.now() - (Number(process.env.LEADERBOARD_MIN_ACCOUNT_AGE_DAYS || 3) * 24 * 60 * 60 * 1000)) }
+    };
+
+    const weeklyUsers = await User.find(weeklyQuery)
+      .limit(batchLimit)
+      .select('telegramId telegramChatId engagementMessageStats')
+      .lean();
+
+    for (const u of weeklyUsers) {
+      try {
+        const telegramId = u.telegramId ? String(u.telegramId) : null;
+        if (!telegramId) continue;
+
+        const alreadyEntered = await LeaderboardEntry.findOne({ type: 'weekly', periodKey: weekKey, telegramId }).lean();
+        if (alreadyEntered) continue;
+
+        const lastSent = u.engagementMessageStats?.weeklyLeaderboardReminderAt ? new Date(u.engagementMessageStats.weeklyLeaderboardReminderAt) : null;
+        if (lastSent && (now.getTime() - lastSent.getTime()) < weeklyCooldownH * 3600000) continue;
+
+        const chatId = u.telegramChatId;
+        const message =
+          `🏆 Weekly leaderboard is open!
+You have enough tickets to enter the weekly leaderboard. Use your tickets to join and compete for TON rewards. Open the game and enter now to secure your spot!`;
+
+        await bot.sendMessage(chatId, message);
+        weeklyCount++;
+        await User.updateOne({ _id: u._id }, { $set: { 'engagementMessageStats.weeklyLeaderboardReminderAt': new Date() } }).exec();
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      } catch (err) {
+        logger.warn({ err: sanitizeError(err), user: u }, 'Failed weekly engagement send');
+      }
+    }
+
+    // MONTHLY reminders
+    const monthKey = getPeriodKey('monthly');
+    const monthlyCooldownH = getEngagementCooldownHours('TELEGRAM_ENGAGEMENT_COOLDOWN_MONTHLY_HOURS', 72);
+    const monthlyQuery = {
+      telegramChatId: { $exists: true, $ne: null },
+      currentLevel: { $gte: Number(process.env.MONTHLY_MIN_LEVEL || 7) },
+      tickets: { $gte: Number(process.env.MONTHLY_ENTRY_TICKETS || 5) },
+      createdAt: { $lte: new Date(Date.now() - (Number(process.env.LEADERBOARD_MIN_ACCOUNT_AGE_DAYS || 3) * 24 * 60 * 60 * 1000)) }
+    };
+
+    const monthlyUsers = await User.find(monthlyQuery)
+      .limit(batchLimit)
+      .select('telegramId telegramChatId engagementMessageStats')
+      .lean();
+
+    for (const u of monthlyUsers) {
+      try {
+        const telegramId = u.telegramId ? String(u.telegramId) : null;
+        if (!telegramId) continue;
+
+        const alreadyEntered = await LeaderboardEntry.findOne({ type: 'monthly', periodKey: monthKey, telegramId }).lean();
+        if (alreadyEntered) continue;
+
+        const lastSent = u.engagementMessageStats?.monthlyLeaderboardReminderAt ? new Date(u.engagementMessageStats.monthlyLeaderboardReminderAt) : null;
+        if (lastSent && (now.getTime() - lastSent.getTime()) < monthlyCooldownH * 3600000) continue;
+
+        const chatId = u.telegramChatId;
+        const message =
+          `🏆 Monthly leaderboard is open!
+You meet the requirements — you can enter the monthly leaderboard now using your tickets. Compete for the top TON prizes. Open the game and join today!`;
+
+        await bot.sendMessage(chatId, message);
+        monthlyCount++;
+        await User.updateOne({ _id: u._id }, { $set: { 'engagementMessageStats.monthlyLeaderboardReminderAt': new Date() } }).exec();
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      } catch (err) {
+        logger.warn({ err: sanitizeError(err), user: u }, 'Failed monthly engagement send');
+      }
+    }
+
+    // INACTIVE win-bonus reminders: set per-user campaign for win-one-game bonus
+    const inactiveDays = getInactiveReminderDays();
+    const inactiveCooldownH = getEngagementCooldownHours('TELEGRAM_ENGAGEMENT_COOLDOWN_INACTIVE_HOURS', 72);
+    const cutoff = new Date(Date.now() - inactiveDays * 24 * 60 * 60 * 1000);
+
+    const inactiveQuery = {
+      telegramChatId: { $exists: true, $ne: null },
+      lastActiveAt: { $lte: cutoff }
+    };
+
+    const inactiveUsers = await User.find(inactiveQuery)
+      .limit(batchLimit)
+      .select('telegramId telegramChatId engagementMessageStats existingUserWinBonusCampaignAt existingUserWinBonusEligibleUntil')
+      .exec();
+
+    const bonusTon = getExistingUserWinBonusTon();
+    const windowHours = getExistingUserWinBonusWindowHours();
+
+    for (const u of inactiveUsers) {
+      try {
+        const lastSent = u.engagementMessageStats?.inactiveWinBonusReminderAt ? new Date(u.engagementMessageStats.inactiveWinBonusReminderAt) : null;
+        if (lastSent && (now.getTime() - lastSent.getTime()) < inactiveCooldownH * 3600000) continue;
+
+        // Only set a campaign if none active
+        const eligibleUntil = u.existingUserWinBonusEligibleUntil ? new Date(u.existingUserWinBonusEligibleUntil) : null;
+        if (eligibleUntil && eligibleUntil.getTime() > Date.now()) continue;
+
+        // Set campaign fields on user
+        u.existingUserWinBonusCampaignAt = now;
+        u.existingUserWinBonusEligibleUntil = new Date(now.getTime() + windowHours * 3600000);
+        u.existingUserWinBonusAmountTon = bonusTon;
+        u.existingUserWinBonusAwardedAt = null;
+
+        const chatId = u.telegramChatId;
+        const message =
+          `🎁 We miss you! Win one game within the next ${windowHours} hours and claim ${bonusTon} TON as a bonus. Open the game now and take one winning move!`;
+
+        await bot.sendMessage(chatId, message);
+        inactiveCount++;
+
+        // persist changes and reminder timestamp
+        u.engagementMessageStats = u.engagementMessageStats || {};
+        u.engagementMessageStats.inactiveWinBonusReminderAt = now;
+        await u.save();
+
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      } catch (err) {
+        logger.warn({ err: sanitizeError(err), user: u }, 'Failed inactive engagement send');
+      }
+    }
+  } catch (error) {
+    logger.error({ err: sanitizeError(error) }, 'Error sending engagement messages');
+  }
+
+  logger.info({ weeklyCount, monthlyCount, inactiveCount }, 'Engagement messages completed');
+  return { weekly: weeklyCount, monthly: monthlyCount, inactive: inactiveCount };
+};
+
+/**
+ * Schedule engagement messages at configured local time
+ */
+export const scheduleEngagementMessages = () => {
+  if (engagementMessageSchedulerStarted) {
+    logger.info('Engagement message scheduler already running');
+    return;
+  }
+
+  engagementMessageSchedulerStarted = true;
+
+  const scheduleNext = () => {
+    const now = new Date();
+    const timeZone = getBroadcastTimeZone();
+    const targetHour = getEngagementMessageHour();
+    const targetMinute = getEngagementMessageMinute();
+
+    const zonedNow = getTimePartsInZone(now, timeZone);
+    let scheduledDate = { year: zonedNow.year, month: zonedNow.month, day: zonedNow.day };
+
+    const hasPassedToday = zonedNow.hour > targetHour || (zonedNow.hour === targetHour && zonedNow.minute >= targetMinute);
+    if (hasPassedToday) {
+      const dayCursor = new Date(Date.UTC(zonedNow.year, zonedNow.month - 1, zonedNow.day));
+      dayCursor.setUTCDate(dayCursor.getUTCDate() + 1);
+      scheduledDate = { year: dayCursor.getUTCFullYear(), month: dayCursor.getUTCMonth() + 1, day: dayCursor.getUTCDate() };
+    }
+
+    const scheduledTime = zonedDateTimeToUtc({ year: scheduledDate.year, month: scheduledDate.month, day: scheduledDate.day, hour: targetHour, minute: targetMinute }, timeZone);
+    const delay = Math.max(1000, scheduledTime.getTime() - now.getTime());
+
+    logger.info({ timeZone, targetTime: `${String(targetHour).padStart(2, '0')}:${String(targetMinute).padStart(2, '0')}`, nextRunUtc: scheduledTime.toISOString(), delayMinutes: Math.round(delay / 60000) }, 'Scheduled next engagement messages');
+
+    engagementMessageTimer = setTimeout(async () => {
+      await sendEngagementMessages();
+      scheduleNext();
+    }, delay);
+
+    if (typeof engagementMessageTimer.unref === 'function') engagementMessageTimer.unref();
+  };
+
+  scheduleNext();
+};
+
+/**
  * Get bot instance
  */
 export const getBot = () => bot;
@@ -1587,6 +1875,8 @@ export default {
   initTelegramBot,
   sendDailyBroadcast,
   scheduleDailyBroadcast,
+  sendEngagementMessages,
+  scheduleEngagementMessages,
   getBot,
   getTelegramWebhookPath,
   handleTelegramWebhook

@@ -79,6 +79,31 @@ For full details, see [QUICK_START.md](QUICK_START.md).
 
 Telegram bot admin payout/broadcast commands are documented in [backend/README.md](backend/README.md) under **Telegram Bot Admin Ops**.
 
+## Telegram Engagement Scheduler
+
+The backend includes an optional scheduled job that sends engagement messages via the Telegram bot:
+
+- Weekly / monthly leaderboard reminder messages to users who meet entry requirements but haven't entered yet.
+- Inactive-user reminders which set a per-user "win one game" TON campaign (the next win awards the configured TON bonus).
+
+Defaults are safe and hardcoded in the code; you only need to set environment variables when you want to override behavior. Key env vars (all optional):
+
+- `TELEGRAM_BROADCAST_TIMEZONE` (default `Asia/Kolkata`)
+- `TELEGRAM_ENGAGEMENT_MESSAGE_HOUR` (default `8`)
+- `TELEGRAM_ENGAGEMENT_MESSAGE_MINUTE` (default `30`)
+- `TELEGRAM_ENGAGEMENT_BATCH_LIMIT` (default `200`)
+- `TELEGRAM_ENGAGEMENT_SEND_DELAY_MS` (default `75`)
+- `TELEGRAM_ENGAGEMENT_COOLDOWN_WEEKLY_HOURS` (default `24`)
+- `TELEGRAM_ENGAGEMENT_COOLDOWN_MONTHLY_HOURS` (default `72`)
+- `TELEGRAM_ENGAGEMENT_COOLDOWN_INACTIVE_HOURS` (default `72`)
+- `TELEGRAM_INACTIVE_REMINDER_DAYS` (default `3`)
+- `EXISTING_USER_WIN_BONUS_TON` (default `0.05`)
+- `EXISTING_USER_WIN_BONUS_WINDOW_HOURS` (default `24`)
+
+If you deploy on Render you can add these env vars in the Service → Environment section. Alternatively, keep the defaults and no env configuration is required.
+
+If you prefer not to run the scheduler automatically, you can trigger the job on-demand via a temporary admin script or endpoint (ask me and I can add a protected admin route to call `sendEngagementMessages()` once).
+
 ## Game Rules
 
 - 4×4 grid with numbers

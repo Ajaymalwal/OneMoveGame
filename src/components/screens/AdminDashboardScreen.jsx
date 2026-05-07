@@ -99,6 +99,25 @@ const AdminDashboardScreen = ({ onBack }) => {
   const [usersLoading, setUsersLoading] = useState(false)
   const [error, setError] = useState('')
   const [usersError, setUsersError] = useState('')
+  
+  // Task management state
+  const [tasks, setTasks] = useState([])
+  const [tasksLoading, setTasksLoading] = useState(false)
+  const [tasksError, setTasksError] = useState('')
+  const [editingTask, setEditingTask] = useState(null)
+  const [formData, setFormData] = useState({
+    title: '',
+    description: '',
+    type: 'channel',
+    reward: 50,
+    rewardCurrency: 'coins',
+    channelUsername: '',
+    groupUsername: '',
+    miniappUrl: '',
+    videoUrl: '',
+    order: 0,
+    isActive: true
+  })
 
   const loadOverview = async () => {
     setLoading(true)
@@ -144,6 +163,222 @@ const AdminDashboardScreen = ({ onBack }) => {
     }
   }
 
+  const loadTasks = async () => {
+    setTasksLoading(true)
+    setTasksError('')
+    try {
+      const token = localStorage.getItem('token')
+      if (!token) {
+        setTasksError('Authentication required. Please login again.')
+        setTasksLoading(false)
+        return
+      }
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/tasks`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      })
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.message || 'Failed to load tasks')
+      }
+      const data = await response.json()
+      setTasks(Array.isArray(data) ? data : [])
+    } catch (err) {
+      setTasksError(err.message || 'Failed to load tasks')
+    } finally {
+      setTasksLoading(false)
+    }
+  }
+
+  const createTask = async () => {
+    // Validate required fields
+    if (!formData.title?.trim()) {
+      setTasksError('Title is required')
+      return
+    }
+    if (formData.reward < 1) {
+      setTasksError('Reward must be at least 1')
+      return
+    }
+    if (formData.type === 'channel' && !formData.channelUsername?.trim()) {
+      setTasksError('Channel username is required for channel tasks')
+      return
+    }
+    if (formData.type === 'group' && !formData.groupUsername?.trim()) {
+      setTasksError('Group username is required for group tasks')
+      return
+    }
+    if (formData.type === 'miniapp' && !formData.miniappUrl?.trim()) {
+      setTasksError('Mini app URL is required for mini app tasks')
+      return
+    }
+    if (formData.type === 'video' && !formData.videoUrl?.trim()) {
+      setTasksError('Video URL is required for video tasks')
+      return
+    }
+
+    try {
+      const token = localStorage.getItem('token')
+      if (!token) {
+        setTasksError('Authentication required. Please login again.')
+        return
+      }
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/tasks`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(formData)
+      })
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.message || 'Failed to create task')
+      }
+      await loadTasks()
+      setFormData({
+        title: '',
+        description: '',
+        type: 'channel',
+        reward: 50,
+        channelUsername: '',
+        groupUsername: '',
+        miniappUrl: '',
+        videoUrl: '',
+        order: 0,
+        isActive: true
+      })
+      setEditingTask(null)
+      setTasksError('')
+    } catch (err) {
+      setTasksError(err.message || 'Failed to create task')
+    }
+  }
+
+  const updateTask = async (id) => {
+    // Validate required fields
+    if (!formData.title?.trim()) {
+      setTasksError('Title is required')
+      return
+    }
+    if (formData.reward < 1) {
+      setTasksError('Reward must be at least 1')
+      return
+    }
+    if (formData.type === 'channel' && !formData.channelUsername?.trim()) {
+      setTasksError('Channel username is required for channel tasks')
+      return
+    }
+    if (formData.type === 'group' && !formData.groupUsername?.trim()) {
+      setTasksError('Group username is required for group tasks')
+      return
+    }
+    if (formData.type === 'miniapp' && !formData.miniappUrl?.trim()) {
+      setTasksError('Mini app URL is required for mini app tasks')
+      return
+    }
+    if (formData.type === 'video' && !formData.videoUrl?.trim()) {
+      setTasksError('Video URL is required for video tasks')
+      return
+    }
+
+    try {
+      const token = localStorage.getItem('token')
+      if (!token) {
+        setTasksError('Authentication required. Please login again.')
+        return
+      }
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/tasks/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(formData)
+      })
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.message || 'Failed to update task')
+      }
+      await loadTasks()
+      setFormData({
+        title: '',
+        description: '',
+        type: 'channel',
+        reward: 50,
+        channelUsername: '',
+        groupUsername: '',
+        miniappUrl: '',
+        videoUrl: '',
+        order: 0,
+        isActive: true
+      })
+      setEditingTask(null)
+      setTasksError('')
+    } catch (err) {
+      setTasksError(err.message || 'Failed to update task')
+    }
+  }
+
+  const deleteTask = async (id) => {
+    if (!confirm('Delete this task?')) return
+    try {
+      const token = localStorage.getItem('token')
+      if (!token) {
+        setTasksError('Authentication required. Please login again.')
+        return
+      }
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/tasks/${id}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      })
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.message || 'Failed to delete task')
+      }
+      await loadTasks()
+    } catch (err) {
+      setTasksError(err.message || 'Failed to delete task')
+    }
+  }
+
+  const handleEditTask = (task) => {
+    setEditingTask(task._id)
+    setFormData({
+      title: task.title,
+      description: task.description || '',
+      type: task.type,
+      reward: task.reward,
+      rewardCurrency: task.rewardCurrency || 'coins',
+      channelUsername: task.channelUsername || '',
+      groupUsername: task.groupUsername || '',
+      miniappUrl: task.miniappUrl || '',
+      videoUrl: task.videoUrl || '',
+      order: task.order,
+      isActive: task.isActive
+    })
+  }
+
+  const resetForm = () => {
+    setEditingTask(null)
+    setFormData({
+      title: '',
+      description: '',
+      type: 'channel',
+      reward: 50,
+      rewardCurrency: 'coins',
+      channelUsername: '',
+      groupUsername: '',
+      miniappUrl: '',
+      videoUrl: '',
+      order: 0,
+      isActive: true
+    })
+  }
+
   useEffect(() => {
     loadOverview()
   }, [days])
@@ -153,6 +388,12 @@ const AdminDashboardScreen = ({ onBack }) => {
       loadUsers(1)
     }
   }, [tab, sort])
+
+  useEffect(() => {
+    if (tab === 'tasks') {
+      loadTasks()
+    }
+  }, [tab])
 
   const totals = overview?.totals || {}
   const balances = totals.balances || {}
@@ -182,10 +423,11 @@ const AdminDashboardScreen = ({ onBack }) => {
           </div>
 
           <div className="mt-4 grid grid-cols-[1fr_auto_auto] gap-2">
-            <div className="grid grid-cols-3 rounded-lg border border-zinc-200 bg-white p-1 dark:border-white/10 dark:bg-surface-dark">
+            <div className="grid grid-cols-4 rounded-lg border border-zinc-200 bg-white p-1 dark:border-white/10 dark:bg-surface-dark">
               {[
                 ['overview', 'Overview'],
                 ['users', 'Users'],
+                ['tasks', 'Tasks'],
                 ['payments', 'Payments']
               ].map(([id, label]) => (
                 <button
@@ -415,6 +657,222 @@ const AdminDashboardScreen = ({ onBack }) => {
                 <span className="material-symbols-outlined text-[20px]">payments</span>
                 Open Payout Audit
               </button>
+            </div>
+          )}
+
+          {tab === 'tasks' && (
+            <div className="space-y-4 pb-8">
+              {tasksError ? (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
+                  {tasksError}
+                </div>
+              ) : null}
+
+              {/* Create/Edit Task Form */}
+              <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-surface-dark">
+                <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  {editingTask ? 'Edit Task' : 'Create New Task'}
+                </h3>
+                <div className="mt-4 space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Title"
+                      value={formData.title}
+                      onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                      className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    />
+                    <select
+                      value={formData.type}
+                      onChange={(e) => setFormData({ ...formData, type: e.target.value })}
+                      className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    >
+                      <option value="channel">Channel Follow</option>
+                      <option value="group">Group Join</option>
+                      <option value="miniapp">Mini App Launch</option>
+                      <option value="video">Video Watch</option>
+                      <option value="custom">Custom</option>
+                    </select>
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Description"
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                  />
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="number"
+                      placeholder="Reward (coins)"
+                      min="1"
+                      value={formData.reward}
+                      onChange={(e) => setFormData({ ...formData, reward: Math.max(1, Number(e.target.value)) })}
+                      className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    />
+                    <select
+                      value={formData.rewardCurrency}
+                      onChange={(e) => setFormData({ ...formData, rewardCurrency: e.target.value })}
+                      className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    >
+                      <option value="coins">Coins 🪙</option>
+                      <option value="ton">TON 💎</option>
+                      <option value="tickets">Tickets 🎫</option>
+                    </select>
+                  </div>
+
+                  <input
+                    type="number"
+                    placeholder="Order"
+                    min="0"
+                    value={formData.order}
+                    onChange={(e) => setFormData({ ...formData, order: Math.max(0, Number(e.target.value)) })}
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                  />
+
+                  {formData.type === 'channel' && (
+                    <input
+                      type="text"
+                      placeholder="Channel Username (e.g., myChannel)"
+                      value={formData.channelUsername}
+                      onChange={(e) => setFormData({ ...formData, channelUsername: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    />
+                  )}
+
+                  {formData.type === 'group' && (
+                    <input
+                      type="text"
+                      placeholder="Group Username (e.g., myGroup)"
+                      value={formData.groupUsername}
+                      onChange={(e) => setFormData({ ...formData, groupUsername: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    />
+                  )}
+
+                  {formData.type === 'miniapp' && (
+                    <input
+                      type="url"
+                      placeholder="Mini App URL"
+                      value={formData.miniappUrl}
+                      onChange={(e) => setFormData({ ...formData, miniappUrl: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    />
+                  )}
+
+                  {formData.type === 'video' && (
+                    <input
+                      type="url"
+                      placeholder="Video URL"
+                      value={formData.videoUrl}
+                      onChange={(e) => setFormData({ ...formData, videoUrl: e.target.value })}
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
+                    />
+                  )}
+
+                  <label className="flex items-center gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={formData.isActive}
+                      onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
+                      className="rounded"
+                    />
+                    Active
+                  </label>
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => (editingTask ? updateTask(editingTask) : createTask())}
+                      disabled={tasksLoading || !formData.title}
+                      className="flex-1 rounded-lg bg-primary px-4 py-2 text-sm font-bold text-zinc-900 disabled:opacity-50"
+                    >
+                      {tasksLoading ? 'Saving...' : editingTask ? 'Update Task' : 'Create Task'}
+                    </button>
+                    {editingTask && (
+                      <button
+                        onClick={resetForm}
+                        className="rounded-lg border border-zinc-200 px-4 py-2 text-sm font-bold text-zinc-700 dark:border-white/10 dark:text-zinc-300"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Tasks List */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-zinc-900 dark:text-white">All Tasks ({tasks.length})</h3>
+                  <button
+                    onClick={loadTasks}
+                    disabled={tasksLoading}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-700 dark:border-white/10 dark:text-zinc-300"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">refresh</span>
+                  </button>
+                </div>
+
+                {tasksLoading ? (
+                  <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading tasks...</p>
+                ) : tasks.length === 0 ? (
+                  <p className="text-sm text-zinc-500 dark:text-zinc-400">No tasks yet. Create one above!</p>
+                ) : (
+                  <div className="space-y-2">
+                    {tasks.map((task) => (
+                      <div key={task._id} className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-white/10 dark:bg-surface-dark">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-bold text-zinc-900 dark:text-white">{task.title}</h4>
+                              <span className="rounded-full bg-zinc-100 px-2 py-1 text-xs font-bold text-zinc-600 dark:bg-white/10 dark:text-zinc-300">
+                                {task.type}
+                              </span>
+                              {task.isActive ? (
+                                <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300">
+                                  Active
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-zinc-200 px-2 py-1 text-xs font-bold text-zinc-600 dark:bg-white/10 dark:text-zinc-400">
+                                  Inactive
+                                </span>
+                              )}
+                            </div>
+                            {task.description && (
+                              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{task.description}</p>
+                            )}
+                            <div className="mt-2 flex gap-3 text-xs text-zinc-500 dark:text-zinc-400">
+                              <span>
+                                {task.rewardCurrency === 'ton' ? '💎' : task.rewardCurrency === 'tickets' ? '🎫' : '🪙'} {task.reward} {task.rewardCurrency}
+                              </span>
+                              <span>📊 {task.completionCount || 0} completions</span>
+                              <span>#{task.order}</span>
+                            </div>
+                          </div>
+                          <div className="flex gap-1">
+                            <button
+                              onClick={() => handleEditTask(task)}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300"
+                              title="Edit"
+                            >
+                              <span className="material-symbols-outlined text-[16px]">edit</span>
+                            </button>
+                            <button
+                              onClick={() => deleteTask(task._id)}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-300"
+                              title="Delete"
+                            >
+                              <span className="material-symbols-outlined text-[16px]">delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </main>

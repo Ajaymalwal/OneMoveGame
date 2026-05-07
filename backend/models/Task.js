@@ -16,6 +16,11 @@ const taskSchema = new mongoose.Schema({
     required: true,
     default: 50
   },
+  rewardCurrency: {
+    type: String,
+    enum: ['coins', 'ton', 'tickets'],
+    default: 'coins'
+  },
   
   // Task Details
   channelUsername: String, // For Telegram channel follow

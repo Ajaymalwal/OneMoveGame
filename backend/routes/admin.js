@@ -12,6 +12,7 @@ import LeaderboardEntry from '../models/LeaderboardEntry.js';
 import Task from '../models/Task.js';
 import AdEvent from '../models/AdEvent.js';
 import { protect, requireAdmin } from '../middleware/auth.js';
+import { sendEngagementMessages } from '../services/telegramBot.js';
 
 const router = express.Router();
 
@@ -412,6 +413,21 @@ router.get('/users', async (req, res) => {
   } catch (error) {
     console.error('Admin users error:', error);
     res.status(500).json({ message: 'Failed to load users' });
+  }
+});
+
+/**
+ * @route   POST /api/admin/engagement/run
+ * @desc    Trigger engagement messages on-demand (admin only)
+ * @access  Private (admin only)
+ */
+router.post('/engagement/run', async (req, res) => {
+  try {
+    const result = await sendEngagementMessages();
+    res.json({ ok: true, result });
+  } catch (error) {
+    console.error('Trigger engagement error:', error);
+    res.status(500).json({ ok: false, message: 'Failed to run engagement job' });
   }
 });
 

@@ -19,6 +19,7 @@ import leaderboardRoutes, { startLeaderboardRewardScheduler } from './routes/lea
 import { 
   initTelegramBot, 
   scheduleDailyBroadcast, 
+  scheduleEngagementMessages,
   sendAdminAlert,
   handleTelegramWebhook,
   getTelegramWebhookPath
@@ -147,6 +148,7 @@ startLeaderboardRewardScheduler();
 // Initialize Telegram Bot
 initTelegramBot();
 scheduleDailyBroadcast();
+scheduleEngagementMessages();
 
 // Optional self-ping to keep free hosting awake
 const selfPingUrl = process.env.SELF_PING_URL;

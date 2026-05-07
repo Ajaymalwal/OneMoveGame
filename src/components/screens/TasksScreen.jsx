@@ -308,7 +308,9 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
             })
 
             // Show success message
-            alert(`🎉 Task completed!\nYou earned ${response.data.rewardEarned} coins!`)
+            const currencySymbol = response.data.rewardCurrency === 'ton' ? '💎' : response.data.rewardCurrency === 'tickets' ? '🎫' : '🪙'
+            const currencyName = response.data.rewardCurrency === 'ton' ? 'TON' : response.data.rewardCurrency === 'tickets' ? 'tickets' : 'coins'
+            alert(`🎉 Task completed!\nYou earned ${response.data.rewardEarned} ${currencyName} ${currencySymbol}`)
           }
         } catch (err) {
           console.error('Error claiming reward:', err)
@@ -681,7 +683,9 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
                     </span>
                     <div className="flex items-center gap-1 text-primary font-bold">
                       <span className="text-sm">+{task.reward}</span>
-                      <span className="text-xs">🪙</span>
+                      <span className="text-xs">
+                        {task.rewardCurrency === 'ton' ? '💎' : task.rewardCurrency === 'tickets' ? '🎫' : '🪙'}
+                      </span>
                     </div>
                   </div>
                 </div>

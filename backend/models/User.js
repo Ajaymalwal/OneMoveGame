@@ -161,6 +161,13 @@ const userSchema = new mongoose.Schema({
     lastClaimedAt: Date
   },
 
+  engagementMessageStats: {
+    weeklyLeaderboardReminderAt: { type: Date, default: null },
+    monthlyLeaderboardReminderAt: { type: Date, default: null },
+    inactiveWinBonusReminderAt: { type: Date, default: null },
+    referralReminderAt: { type: Date, default: null }
+  },
+
   ticketShopStats: {
     dailyPurchased: { type: Number, default: 0 },
     lastPurchaseDate: { type: String, default: null }

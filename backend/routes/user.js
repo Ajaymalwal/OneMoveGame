@@ -202,6 +202,45 @@ const verifyTelegramMembership = async (chatUsername, telegramId) => {
   }
 };
 
+// Check if bot is admin of the channel/group
+const isBotAdminOfChat = async (chatUsername) => {
+  if (!TELEGRAM_BOT_TOKEN) {
+    return false;
+  }
+
+  const chatId = normalizeChatId(chatUsername);
+  if (!chatId) {
+    return false;
+  }
+
+  try {
+    const botResponse = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe`);
+    const botData = await botResponse.json();
+    if (!botData?.ok || !botData?.result?.id) {
+      return false;
+    }
+
+    const botId = botData.result.id;
+
+    const memberResponse = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getChatMember`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, user_id: botId })
+    });
+
+    const memberData = await memberResponse.json();
+    if (!memberData?.ok) {
+      return false;
+    }
+
+    const botStatus = memberData?.result?.status || 'unknown';
+    return ['administrator', 'creator'].includes(botStatus);
+  } catch (error) {
+    console.warn('Error checking bot admin status:', error);
+    return false;
+  }
+};
+
 const logSuspicious = async (req, user, reason, context = {}) => {
   try {
     await SuspiciousLog.create({
@@ -989,15 +1028,30 @@ router.post('/complete-task', protect, async (req, res) => {
         ? task.channelUsername
         : task.groupUsername;
 
-      const verification = await verifyTelegramMembership(chatUsername, telegramId);
-      if (!verification.ok) {
-        await logSuspicious(req, user, 'task_verification_failed', {
+      // Check if bot is admin of this channel/group
+      const botIsAdmin = await isBotAdminOfChat(chatUsername);
+
+      if (botIsAdmin) {
+        // Bot is admin: verify membership before giving reward
+        const verification = await verifyTelegramMembership(chatUsername, telegramId);
+        if (!verification.ok) {
+          await logSuspicious(req, user, 'task_verification_failed', {
+            taskId,
+            taskType: task.type,
+            reason: verification.reason,
+            status: verification.status,
+            botIsAdmin: true
+          });
+          return res.status(403).json({ message: 'Please join the channel/group to claim this reward' });
+        }
+      } else {
+        // Bot is NOT admin: log as deferred verification, reward will be given
+        await logSuspicious(req, user, 'task_deferred_verification', {
           taskId,
           taskType: task.type,
-          reason: verification.reason,
-          status: verification.status
+          reason: 'bot_not_admin',
+          botIsAdmin: false
         });
-        return res.status(403).json({ message: 'Task verification failed' });
       }
     }
 
@@ -1008,12 +1062,29 @@ router.post('/complete-task', protect, async (req, res) => {
       completedAt: new Date()
     });
 
-    // Add reward coins
-    user.coins += task.reward;
+    // Award reward based on currency type
+    const rewardCurrency = task.rewardCurrency || 'coins';
+    const rewardAmount = task.reward;
+    let rewardMessage = '';
+
+    if (rewardCurrency === 'coins') {
+      user.coins += rewardAmount;
+      rewardMessage = `Task completed! You earned ${rewardAmount} coins`;
+    } else if (rewardCurrency === 'ton') {
+      user.tonBalance = (user.tonBalance || 0) + rewardAmount;
+      rewardMessage = `Task completed! You earned ${rewardAmount} TON`;
+    } else if (rewardCurrency === 'tickets') {
+      // Tickets can be stored in economyStats or a dedicated field
+      user.economyStats = user.economyStats || {};
+      user.economyStats.tickets = (user.economyStats.tickets || 0) + rewardAmount;
+      rewardMessage = `Task completed! You earned ${rewardAmount} tickets`;
+    }
 
     await user.save();
-    if (task.reward) {
-      await updateCoinLeaderboards(user, task.reward);
+
+    // Update leaderboards only for coins
+    if (rewardCurrency === 'coins' && rewardAmount) {
+      await updateCoinLeaderboards(user, rewardAmount);
     }
 
     // Increment task completion count
@@ -1023,8 +1094,10 @@ router.post('/complete-task', protect, async (req, res) => {
     res.json({
       success: true,
       coins: user.coins,
-      rewardEarned: task.reward,
-      message: `Task completed! You earned ${task.reward} coins`
+      tonBalance: user.tonBalance || 0,
+      rewardEarned: rewardAmount,
+      rewardCurrency,
+      message: rewardMessage
     });
   } catch (error) {
     console.error('Complete task error:', error);
