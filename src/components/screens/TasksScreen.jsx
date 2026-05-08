@@ -637,21 +637,8 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
             </div>
           ))
         )}
-      </div>
 
-      {/* Footer Info */}
-      {tasks.length > 0 && completedCount < tasks.length && (
-        <div className="px-4 py-3 bg-white dark:bg-surface-dark border-t border-zinc-200 dark:border-white/10 text-center text-xs text-zinc-500 dark:text-zinc-400">
-          Complete tasks to earn more coins!
-        </div>
-      )}
-      {completedCount === tasks.length && tasks.length > 0 && (
-        <div className="px-4 py-3 bg-green-50 dark:bg-green-900/20 border-t border-green-200 dark:border-green-800 text-center text-xs text-green-600 dark:text-green-400 font-semibold">
-          🎉 All tasks completed! Great job!
-        </div>
-      )}
-
-      {/* Referral Rewards */}
+        {/* Referral Rewards */}
         {referralRewards && referralRewards.totalReferrals > 0 && (
           <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
             <div className="flex items-center justify-between mb-3">
@@ -738,6 +725,21 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
             </p>
           </div>
         )}
+      </div>
+
+      {/* Footer Info */}
+      {tasks.length > 0 && completedCount < tasks.length && (
+        <div className="px-4 py-3 bg-white dark:bg-surface-dark border-t border-zinc-200 dark:border-white/10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+          Complete tasks to earn more coins!
+        </div>
+      )}
+      {completedCount === tasks.length && tasks.length > 0 && (
+        <div className="px-4 py-3 bg-green-50 dark:bg-green-900/20 border-t border-green-200 dark:border-green-800 text-center text-xs text-green-600 dark:text-green-400 font-semibold">
+          🎉 All tasks completed! Great job!
+        </div>
+      )}
+
+      
     </div>
   )
 }
