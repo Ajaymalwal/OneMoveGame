@@ -524,93 +524,7 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
           </div>
         )}
 
-        {/* Referral Rewards */}
-        {referralRewards && referralRewards.totalReferrals > 0 && (
-          <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-bold text-zinc-900 dark:text-white text-sm">Referral Rewards</h3>
-              <span className="text-xs text-amber-600 dark:text-amber-400 font-bold">
-                <TonIcon className="w-3 h-3 inline mr-1" />
-                {referralRewards.totalTonEarned.toFixed(2)} TON
-              </span>
-            </div>
-
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 uppercase font-semibold">Your Referral Link</p>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <div className="flex-1 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white font-semibold text-xs break-all">
-                {getReferralShareUrl() || 'Loading...'}
-              </div>
-              <button
-                onClick={handleCopyReferralLink}
-                className="px-3 py-2 rounded-xl bg-primary text-zinc-900 font-bold"
-              >
-                Copy
-              </button>
-            </div>
-            <button
-              onClick={handleShareReferral}
-              className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 py-2 text-sm font-semibold text-primary hover:bg-primary/15 transition-colors"
-            >
-              <span className="material-symbols-outlined text-[18px]">ios_share</span>
-              Share with friends
-            </button>
-
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
-              Earn TON when your friends complete their first level
-            </p>
-
-            <div className="grid grid-cols-3 gap-2 mb-3">
-              {referralRewards.referrals.map((ref) => {
-                const isCompleted = ref.hasCompletedFirstLevel
-                const isPending = ref.referralNumber <= 3
-                const isClaimed = ref.isClaimed
-                return (
-                  <button
-                    key={ref.referralNumber}
-                    className={`rounded-lg border px-2 py-2 text-center transition-all ${
-                      isCompleted
-                        ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-                        : 'bg-zinc-50 dark:bg-white/5 border-zinc-200 dark:border-white/10'
-                    }`}
-                  >
-                    <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                      Ref {ref.referralNumber}
-                    </div>
-                    {ref.isGiftUnlocked && !isPending ? (
-                      <span className="material-symbols-outlined text-base">card_giftcard</span>
-                    ) : (
-                      <div className="flex items-center justify-center">
-                        <TonIcon className="w-4 h-4 text-amber-500" />
-                      </div>
-                    )}
-                    <div className="text-[9px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
-                      {ref.tonReward ? `+${ref.tonReward}` : '0'}
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="p-2 rounded-lg bg-zinc-100 dark:bg-white/10">
-                <p className="text-zinc-600 dark:text-zinc-400">Total Referrals</p>
-                <p className="font-bold text-zinc-900 dark:text-white">{referralRewards.totalReferrals}</p>
-              </div>
-              <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20">
-                <p className="text-amber-700 dark:text-amber-400">Pending TON</p>
-                <p className="font-bold text-amber-600 dark:text-amber-400">{referralRewards.tonPending.toFixed(2)}</p>
-              </div>
-            </div>
-            <p className="text-xs text-blue-600 dark:text-blue-300 mt-3 flex items-center gap-1.5">
-              <TonIcon className="w-4 h-4 text-amber-500" />
-              Your friend gets up to 0.04 TON and you get 0.01 to 0.05 TON.
-            </p>
-            <p className="text-xs text-blue-600 dark:text-blue-300 mt-1 flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-sm">card_giftcard</span>
-              Gift icon starts from 4th referral and above.
-            </p>
-          </div>
-        )}
+        
 
         {/* Daily Ad Task */}
         <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
@@ -736,6 +650,94 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
           🎉 All tasks completed! Great job!
         </div>
       )}
+
+      {/* Referral Rewards */}
+        {referralRewards && referralRewards.totalReferrals > 0 && (
+          <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-bold text-zinc-900 dark:text-white text-sm">Referral Rewards</h3>
+              <span className="text-xs text-amber-600 dark:text-amber-400 font-bold">
+                <TonIcon className="w-3 h-3 inline mr-1" />
+                {referralRewards.totalTonEarned.toFixed(2)} TON
+              </span>
+            </div>
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 uppercase font-semibold">Your Referral Link</p>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="flex-1 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white font-semibold text-xs break-all">
+                {getReferralShareUrl() || 'Loading...'}
+              </div>
+              <button
+                onClick={handleCopyReferralLink}
+                className="px-3 py-2 rounded-xl bg-primary text-zinc-900 font-bold"
+              >
+                Copy
+              </button>
+            </div>
+            <button
+              onClick={handleShareReferral}
+              className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 py-2 text-sm font-semibold text-primary hover:bg-primary/15 transition-colors"
+            >
+              <span className="material-symbols-outlined text-[18px]">ios_share</span>
+              Share with friends
+            </button>
+
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+              Earn TON when your friends complete their first level
+            </p>
+
+            <div className="grid grid-cols-3 gap-2 mb-3">
+              {referralRewards.referrals.map((ref) => {
+                const isCompleted = ref.hasCompletedFirstLevel
+                const isPending = ref.referralNumber <= 3
+                const isClaimed = ref.isClaimed
+                return (
+                  <button
+                    key={ref.referralNumber}
+                    className={`rounded-lg border px-2 py-2 text-center transition-all ${
+                      isCompleted
+                        ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
+                        : 'bg-zinc-50 dark:bg-white/5 border-zinc-200 dark:border-white/10'
+                    }`}
+                  >
+                    <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+                      Ref {ref.referralNumber}
+                    </div>
+                    {ref.isGiftUnlocked && !isPending ? (
+                      <span className="material-symbols-outlined text-base">card_giftcard</span>
+                    ) : (
+                      <div className="flex items-center justify-center">
+                        <TonIcon className="w-4 h-4 text-amber-500" />
+                      </div>
+                    )}
+                    <div className="text-[9px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                      {ref.tonReward ? `+${ref.tonReward}` : '0'}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="p-2 rounded-lg bg-zinc-100 dark:bg-white/10">
+                <p className="text-zinc-600 dark:text-zinc-400">Total Referrals</p>
+                <p className="font-bold text-zinc-900 dark:text-white">{referralRewards.totalReferrals}</p>
+              </div>
+              <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20">
+                <p className="text-amber-700 dark:text-amber-400">Pending TON</p>
+                <p className="font-bold text-amber-600 dark:text-amber-400">{referralRewards.tonPending.toFixed(2)}</p>
+              </div>
+            </div>
+            <p className="text-xs text-blue-600 dark:text-blue-300 mt-3 flex items-center gap-1.5">
+              <TonIcon className="w-4 h-4 text-amber-500" />
+              Your friend gets up to 0.04 TON and you get 0.01 to 0.05 TON.
+            </p>
+            <p className="text-xs text-blue-600 dark:text-blue-300 mt-1 flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-sm">card_giftcard</span>
+              Gift icon starts from 4th referral and above.
+            </p>
+          </div>
+        )}
     </div>
   )
 }

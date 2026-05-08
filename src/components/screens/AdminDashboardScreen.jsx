@@ -197,10 +197,11 @@ const AdminDashboardScreen = ({ onBack }) => {
       setTasksError('Title is required')
       return
     }
-    if (formData.reward <= 0) {
+    if (Number(formData.reward )<= 0) {
       setTasksError('Reward must be greater than 0')
       return
     }
+    
     if (formData.type === 'channel' && !formData.channelUsername?.trim()) {
       setTasksError('Channel username or invite link is required for channel tasks')
       return
@@ -224,13 +225,17 @@ const AdminDashboardScreen = ({ onBack }) => {
         setTasksError('Authentication required. Please login again.')
         return
       }
+      const payload = {
+        ...formData,
+        reward: Number(formData.reward)
+      }
       const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/tasks`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(payload)
       })
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}))
@@ -241,8 +246,9 @@ const AdminDashboardScreen = ({ onBack }) => {
         title: '',
         description: '',
         type: 'channel',
-        reward: 50,
+        reward: 0.001,
         channelUsername: '',
+        rewardCurrency:'coins',
         groupUsername: '',
         miniappUrl: '',
         videoUrl: '',
@@ -262,7 +268,7 @@ const AdminDashboardScreen = ({ onBack }) => {
       setTasksError('Title is required')
       return
     }
-    if (formData.reward < 0) {
+    if (Number(formData.reward) < 0) {
       setTasksError('Reward cannot be negative')
       return
     }
@@ -289,13 +295,17 @@ const AdminDashboardScreen = ({ onBack }) => {
         setTasksError('Authentication required. Please login again.')
         return
       }
+      const payload = {
+        ...formData,
+        reward: Number(formData.reward)
+      }
       const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/tasks/${id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(payload)
       })
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}))
@@ -309,6 +319,7 @@ const AdminDashboardScreen = ({ onBack }) => {
         reward: 50,
         channelUsername: '',
         groupUsername: '',
+        rewardCurrency: 'coins',
         miniappUrl: '',
         videoUrl: '',
         order: 0,
@@ -371,6 +382,7 @@ const AdminDashboardScreen = ({ onBack }) => {
       reward: 50,
       rewardCurrency: 'coins',
       channelUsername: '',
+      rewardCurrency: 'coins',
       groupUsername: '',
       miniappUrl: '',
       videoUrl: '',
@@ -710,7 +722,7 @@ const AdminDashboardScreen = ({ onBack }) => {
                       min="0"
                       step="0.001"
                       value={formData.reward}
-                      onChange={(e) => setFormData({ ...formData, reward: Number(e.target.value) || '' })}
+                      onChange={(e) => setFormData({ ...formData, reward: e.target.value || '' })}
                       className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-surface-dark dark:text-white"
                     />
                     <select
