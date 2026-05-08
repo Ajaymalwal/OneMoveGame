@@ -639,7 +639,7 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
         )}
 
         {/* Referral Rewards */}
-        {referralRewards && referralRewards.totalReferrals > 0 && (
+        {referralRewards && {/*referralRewards.totalReferrals > 0*/} && (
           <div className="border rounded-xl p-4 transition-all bg-white dark:bg-surface-dark border-zinc-200 dark:border-white/10">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-bold text-zinc-900 dark:text-white text-sm">Referral Rewards</h3>

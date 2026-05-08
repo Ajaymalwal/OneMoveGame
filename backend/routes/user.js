@@ -983,6 +983,7 @@ router.get('/tasks', protect, async (req, res) => {
       description: task.description,
       type: task.type,
       reward: task.reward,
+      rewardCurrency: task.rewardCurrency || 'coins',
       channelUsername: task.channelUsername,
       groupUsername: task.groupUsername,
       miniappUrl: task.miniappUrl,
