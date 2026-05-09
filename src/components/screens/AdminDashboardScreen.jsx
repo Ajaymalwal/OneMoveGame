@@ -62,18 +62,18 @@ const MiniBars = ({ title, rows, valueKey = "value" }) => {
           )}
         </span>
       </div>
-      <div className="flex h-24 items-end gap-1">
+      <div className="flex h-32 items-end gap-1">
         {rows.map((row) => (
           <div
             key={row.date}
-            className="flex flex-1 flex-col items-center justify-end gap-1"
+            className="flex flex-1 flex-col items-center gap-1"
           >
-            <span className="text-[10px] font-bold text-zinc-600 dark:text-zinc-300">
+            <span className="mb-1 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">
               {formatNumber(row[valueKey] || 0)}
             </span>
 
             <div
-              className="w-full rounded-t bg-primary/80"
+              className="mt-auto w-full rounded-t bg-primary/80"
               style={{
                 height: `${Math.max(4, (Number(row[valueKey] || 0) / max) * 88)}px`,
               }}
