@@ -151,8 +151,18 @@ const userSchema = new mongoose.Schema({
   completedTasks: [{
     taskId: mongoose.Schema.Types.ObjectId,
     completedAt: { type: Date, default: Date.now },
-    reward: Number
+    reward: Number,
+    referralCode: String,
+    referralLink: String,
+    confirmationMethod: String
   }],
+  pendingMiniAppTask: {
+    taskId: { type: mongoose.Schema.Types.ObjectId, ref: 'Task', default: null },
+    requestedAt: { type: Date, default: null },
+    referralLink: { type: String, default: null },
+    reviewId: { type: mongoose.Schema.Types.ObjectId, ref: 'MiniAppTaskReview', default: null },
+    stage: { type: String, default: null }
+  },
 
   // Ad Task Tracking (daily reset)
   adTaskStats: {

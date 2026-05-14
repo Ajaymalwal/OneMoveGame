@@ -130,6 +130,7 @@ Admin Telegram IDs are configured with `TELEGRAM_ADMIN_IDS` (comma-separated IDs
 - `/requeue [failed|manual|all] [limit]` - Move selected payouts back to `pending` and reset attempts
 - `/taskcreate` or `/addtask` `key=value ...` - Create a task directly from Telegram
 - `/taskmanage` or `/taskadmin` - List, edit, disable, or enable tasks
+- `/taskcode <referral-link>` or `/confirmtask <referral-link>` - Submit a pending mini app task referral link before screenshot review
 - `/precheck` - Check TON payout readiness (wallet state, balance, config)
 - `/stats` - View payout and user counters
 - `/brodcast <message>` - Broadcast message to all users with saved Telegram chat IDs
@@ -169,6 +170,31 @@ Manage existing tasks from Telegram:
 
 Aliases:
 - `/taskadmin` works the same as `/taskmanage`
+
+### Mini App Task Confirmation
+
+Mini app tasks are not rewarded by the client automatically. When a user opens a mini app task, the backend marks that task as pending for the user.
+
+The user must send the referral link from that mini app to the Telegram bot, either as a plain message or with:
+
+```text
+/taskcode https://partner.example/app?ref=ABC123
+```
+
+The bot checks the referral link format. By default, it accepts Telegram referral links like:
+
+```text
+https://t.me/FoxiGrowbot?start=ref_843629952
+https://t.me/onemovegamebot?startapp=ref_0US9M8XQ
+```
+
+You can override the accepted pattern with `MINIAPP_REFERRAL_LINK_PATTERN`:
+
+```text
+MINIAPP_REFERRAL_LINK_PATTERN=^https://t\\.me/[A-Za-z0-9_]+bot\\?(start|startapp)=ref_[A-Za-z0-9_-]+$
+```
+
+After the link is accepted, the user sends a screenshot from the mini app. The bot forwards the screenshot, referral link, user, task, and reward to the configured admin chat with **Confirm reward** and **Reject** buttons. The reward is credited only after an admin taps **Confirm reward**.
 
 ### Payout Processing Behavior
 

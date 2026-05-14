@@ -6,6 +6,7 @@ import TonPayout from '../models/TonPayout.js';
 import StarsTopup from '../models/StarsTopup.js';
 import EconomyTransaction from '../models/EconomyTransaction.js';
 import LeaderboardEntry from '../models/LeaderboardEntry.js';
+import MiniAppTaskReview from '../models/MiniAppTaskReview.js';
 import pino from 'pino';
 import {
   isToncenterConfigured,
@@ -21,6 +22,7 @@ import {
   getNumber,
   resetDailyEconomyStats
 } from '../utils/economy.js';
+import { applyTaskReward, hasCompletedTask } from '../utils/taskRewards.js';
 
 const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
@@ -34,6 +36,8 @@ let dailyBroadcastSchedulerStarted = false;
 let engagementMessageTimer = null;
 let engagementMessageSchedulerStarted = false;
 const BOT_TASK_TYPES = new Set(['channel', 'group', 'miniapp', 'video', 'custom']);
+const MINIAPP_TASK_CONFIRMATION_TTL_MS = 24 * 60 * 60 * 1000;
+const MINIAPP_REVIEW_CALLBACK_PREFIX = 'miniapp_review';
 
 const getTonPayoutMode = () => process.env.TON_PAYOUT_MODE || 'manual';
 const getTonPayoutMaxAttempts = () => {
@@ -254,6 +258,51 @@ const getPublicGameUrl = () =>
   process.env.TELEGRAM_MINI_APP_URL ||
   process.env.FRONTEND_URL ||
   '';
+
+const normalizeMiniAppReferralLink = (input) => String(input || '').trim();
+
+const getMiniAppReferralLinkPattern = () => {
+  const pattern = process.env.MINIAPP_REFERRAL_LINK_PATTERN;
+  if (!pattern) return null;
+
+  try {
+    return new RegExp(pattern, 'i');
+  } catch (error) {
+    logger.warn({ err: sanitizeError(error), pattern }, 'Invalid MINIAPP_REFERRAL_LINK_PATTERN');
+    return null;
+  }
+};
+
+const isValidMiniAppReferralLink = (link) => {
+  if (!/^https?:\/\/\S+$/i.test(link)) return false;
+
+  const configuredPattern = getMiniAppReferralLinkPattern();
+  if (configuredPattern) return configuredPattern.test(link);
+
+  return /^https:\/\/t\.me\/[A-Za-z0-9_]+bot\?(?:start|startapp)=ref_[A-Za-z0-9_-]+$/i.test(link);
+};
+
+const isPendingMiniAppTaskExpired = (pendingTask) => {
+  if (!pendingTask?.requestedAt) return true;
+  return Date.now() - new Date(pendingTask.requestedAt).getTime() > MINIAPP_TASK_CONFIRMATION_TTL_MS;
+};
+
+const formatTaskReward = (task) => {
+  const currency = task.rewardCurrency || 'coins';
+  if (currency === 'ton') return `${task.reward} TON`;
+  if (currency === 'tickets') return `${task.reward} tickets`;
+  return `${task.reward} coins`;
+};
+
+const getAdminTargets = () => {
+  const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  const adminIds = (process.env.TELEGRAM_ADMIN_IDS || '')
+    .split(',')
+    .map(id => id.trim())
+    .filter(Boolean);
+
+  return adminChatId ? [adminChatId] : adminIds;
+};
 
 export const sendPayoutSuccessMessage = async (payout, userInput = null) => {
   if (!bot) {
@@ -587,6 +636,332 @@ const formatTaskSummary = (task, index) => {
     `Status: ${status} | Type: ${task.type} | Reward: ${task.reward} | Order: ${task.order}` +
     `${target}\n`
   );
+};
+
+const setPendingMiniAppTask = async ({ chatId, telegramId, taskId }) => {
+  const user = await User.findOne({ telegramId: String(telegramId) });
+  if (!user) {
+    await bot.sendMessage(chatId, 'Open One Move Game once before confirming a mini app task.');
+    return { ok: false };
+  }
+
+  if (user.telegramChatId !== String(chatId)) {
+    user.telegramChatId = String(chatId);
+  }
+
+  if (!/^[a-fA-F0-9]{24}$/.test(String(taskId || ''))) {
+    await bot.sendMessage(chatId, 'Mini app task not found or no longer active.');
+    return { ok: false };
+  }
+
+  const task = await Task.findById(taskId);
+  if (!task || !task.isActive || task.type !== 'miniapp') {
+    await bot.sendMessage(chatId, 'Mini app task not found or no longer active.');
+    return { ok: false };
+  }
+
+  if (hasCompletedTask(user, task._id)) {
+    await bot.sendMessage(chatId, `You already claimed "${task.title}".`);
+    return { ok: false };
+  }
+
+  user.pendingMiniAppTask = {
+    taskId: task._id,
+    requestedAt: new Date(),
+    referralLink: null,
+    reviewId: null,
+    stage: 'awaiting_referral_link'
+  };
+  await user.save();
+
+  await bot.sendMessage(
+    chatId,
+    `Mini app task ready for confirmation:\n\n` +
+    `${task.title}\n` +
+    `Reward: ${formatTaskReward(task)}\n\n` +
+    `Send your referral link from that mini app here first. After that, send a screenshot of the app. An admin will verify it and approve the reward.`
+  );
+
+  return { ok: true };
+};
+
+const collectMiniAppReferralLink = async ({ chatId, telegramId, referralLink }) => {
+  const link = normalizeMiniAppReferralLink(referralLink);
+  const user = await User.findOne({ telegramId: String(telegramId) });
+  if (!user?.pendingMiniAppTask?.taskId) {
+    return { handled: false };
+  }
+
+  if (user.telegramChatId !== String(chatId)) {
+    user.telegramChatId = String(chatId);
+  }
+
+  if (!isValidMiniAppReferralLink(link)) {
+    await bot.sendMessage(chatId, 'That does not match the expected referral link format. Please send the full referral link from the mini app.');
+    return { handled: true };
+  }
+
+  if (isPendingMiniAppTaskExpired(user.pendingMiniAppTask)) {
+    user.pendingMiniAppTask = { taskId: null, requestedAt: null, referralLink: null, reviewId: null, stage: null };
+    await user.save();
+    await bot.sendMessage(chatId, 'That mini app task confirmation expired. Open the task again from the game and send the referral link here.');
+    return { handled: true };
+  }
+
+  const task = await Task.findById(user.pendingMiniAppTask.taskId);
+  if (!task || !task.isActive || task.type !== 'miniapp') {
+    user.pendingMiniAppTask = { taskId: null, requestedAt: null, referralLink: null, reviewId: null, stage: null };
+    await user.save();
+    await bot.sendMessage(chatId, 'Mini app task not found or no longer active.');
+    return { handled: true };
+  }
+
+  if (hasCompletedTask(user, task._id)) {
+    user.pendingMiniAppTask = { taskId: null, requestedAt: null, referralLink: null, reviewId: null, stage: null };
+    await user.save();
+    await bot.sendMessage(chatId, `You already claimed "${task.title}".`);
+    return { handled: true };
+  }
+
+  const review = await MiniAppTaskReview.findOneAndUpdate(
+    {
+      userId: user._id,
+      taskId: task._id,
+      status: { $in: ['awaiting_screenshot', 'pending_admin'] }
+    },
+    {
+      $set: {
+        telegramId: String(telegramId),
+        referralLink: link,
+        status: 'awaiting_screenshot'
+      },
+      $setOnInsert: {
+        userId: user._id,
+        taskId: task._id
+      }
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+
+  user.pendingMiniAppTask = {
+    taskId: task._id,
+    requestedAt: user.pendingMiniAppTask.requestedAt || new Date(),
+    referralLink: link,
+    reviewId: review._id,
+    stage: 'awaiting_screenshot'
+  };
+  await user.save();
+
+  await bot.sendMessage(
+    chatId,
+    `Referral link received for "${task.title}".\n\n` +
+    `Now send a screenshot from the mini app. The screenshot will go to admin for verification.`
+  );
+
+  return { handled: true };
+};
+
+const submitMiniAppScreenshotForReview = async ({ chatId, telegramId, photo }) => {
+  const user = await User.findOne({ telegramId: String(telegramId) });
+  if (!user?.pendingMiniAppTask?.taskId) {
+    return { handled: false };
+  }
+
+  if (!user.pendingMiniAppTask.referralLink) {
+    await bot.sendMessage(chatId, 'Please send the referral link first, then send the screenshot.');
+    return { handled: true };
+  }
+
+  if (isPendingMiniAppTaskExpired(user.pendingMiniAppTask)) {
+    user.pendingMiniAppTask = { taskId: null, requestedAt: null, referralLink: null, reviewId: null, stage: null };
+    await user.save();
+    await bot.sendMessage(chatId, 'That mini app task confirmation expired. Open the task again from the game.');
+    return { handled: true };
+  }
+
+  const task = await Task.findById(user.pendingMiniAppTask.taskId);
+  if (!task || !task.isActive || task.type !== 'miniapp') {
+    user.pendingMiniAppTask = { taskId: null, requestedAt: null, referralLink: null, reviewId: null, stage: null };
+    await user.save();
+    await bot.sendMessage(chatId, 'Mini app task not found or no longer active.');
+    return { handled: true };
+  }
+
+  const adminTargets = getAdminTargets();
+  if (!adminTargets.length) {
+    await bot.sendMessage(chatId, 'Admin review is not configured yet. Please try again later.');
+    return { handled: true };
+  }
+
+  const screenshot = Array.isArray(photo) ? photo[photo.length - 1] : null;
+  if (!screenshot?.file_id) {
+    await bot.sendMessage(chatId, 'Please send a screenshot image, not a file.');
+    return { handled: true };
+  }
+
+  const review = await MiniAppTaskReview.findOneAndUpdate(
+    {
+      _id: user.pendingMiniAppTask.reviewId,
+      status: { $in: ['awaiting_screenshot', 'pending_admin'] }
+    },
+    {
+      $set: {
+        screenshotFileId: screenshot.file_id,
+        status: 'pending_admin'
+      }
+    },
+    { new: true }
+  ) || await MiniAppTaskReview.create({
+    userId: user._id,
+    telegramId: String(telegramId),
+    taskId: task._id,
+    referralLink: user.pendingMiniAppTask.referralLink,
+    screenshotFileId: screenshot.file_id,
+    status: 'pending_admin'
+  });
+
+  user.pendingMiniAppTask.reviewId = review._id;
+  user.pendingMiniAppTask.stage = 'pending_admin';
+  await user.save();
+
+  const caption =
+    `Mini app task review\n\n` +
+    `Review ID: ${review._id}\n` +
+    `User: ${user.telegramFirstName || user.telegramUsername || 'Player'} (${telegramId})\n` +
+    `Task: ${task.title}\n` +
+    `Reward: ${formatTaskReward(task)}\n` +
+    `Referral link: ${user.pendingMiniAppTask.referralLink}`;
+
+  const replyMarkup = {
+    inline_keyboard: [[
+      { text: 'Confirm reward', callback_data: `${MINIAPP_REVIEW_CALLBACK_PREFIX}:approve:${review._id}` },
+      { text: 'Reject', callback_data: `${MINIAPP_REVIEW_CALLBACK_PREFIX}:reject:${review._id}` }
+    ]]
+  };
+
+  let sent = null;
+  for (const target of adminTargets) {
+    try {
+      sent = await bot.sendPhoto(target, screenshot.file_id, {
+        caption,
+        reply_markup: replyMarkup
+      });
+    } catch (error) {
+      logger.warn({ err: sanitizeError(error), target, reviewId: review._id.toString() }, 'Failed to send mini app review to admin');
+    }
+  }
+
+  if (sent) {
+    review.adminChatId = String(sent.chat.id);
+    review.adminMessageId = sent.message_id;
+    await review.save();
+  }
+
+  await bot.sendMessage(chatId, `Screenshot submitted for "${task.title}". Admin will verify it soon. Reward is credited only after approval.`);
+  return { handled: true };
+};
+
+const handleMiniAppReviewCallback = async (query) => {
+  const data = String(query.data || '');
+  const [, action, reviewId] = data.split(':');
+  const adminTelegramId = query.from.id.toString();
+
+  if (!isAdmin(adminTelegramId)) {
+    await bot.answerCallbackQuery(query.id, { text: 'Admin only', show_alert: true });
+    return;
+  }
+
+  const review = await MiniAppTaskReview.findById(reviewId);
+  if (!review) {
+    await bot.answerCallbackQuery(query.id, { text: 'Review not found', show_alert: true });
+    return;
+  }
+
+  if (review.status !== 'pending_admin') {
+    await bot.answerCallbackQuery(query.id, { text: `Already ${review.status}`, show_alert: true });
+    return;
+  }
+
+  const user = await User.findById(review.userId);
+  const task = await Task.findById(review.taskId);
+  if (!user || !task) {
+    review.status = 'rejected';
+    review.reviewedBy = adminTelegramId;
+    review.reviewedAt = new Date();
+    review.rejectionReason = 'missing_user_or_task';
+    await review.save();
+    await bot.answerCallbackQuery(query.id, { text: 'User or task missing', show_alert: true });
+    return;
+  }
+
+  if (action === 'reject') {
+    review.status = 'rejected';
+    review.reviewedBy = adminTelegramId;
+    review.reviewedAt = new Date();
+    review.rejectionReason = 'admin_rejected';
+    await review.save();
+
+    user.pendingMiniAppTask = { taskId: null, requestedAt: null, referralLink: null, reviewId: null, stage: null };
+    await user.save();
+
+    await bot.answerCallbackQuery(query.id, { text: 'Rejected' });
+    await bot.editMessageCaption(`Rejected mini app task review\n\nReview ID: ${review._id}\nTask: ${task.title}`, {
+      chat_id: query.message.chat.id,
+      message_id: query.message.message_id
+    }).catch(() => {});
+    await bot.sendMessage(user.telegramChatId || user.telegramId, `Your mini app task "${task.title}" was not verified. Please check the referral link and screenshot, then try again.`);
+    return;
+  }
+
+  try {
+    const result = await applyTaskReward({
+      user,
+      task,
+      confirmationMethod: 'admin_screenshot_review',
+      referralLink: review.referralLink,
+      context: {
+        reviewId: review._id,
+        reviewedBy: adminTelegramId
+      }
+    });
+
+    review.status = 'approved';
+    review.reviewedBy = adminTelegramId;
+    review.reviewedAt = new Date();
+    await review.save();
+
+    user.pendingMiniAppTask = { taskId: null, requestedAt: null, referralLink: null, reviewId: null, stage: null };
+    await user.save();
+
+    const currencyName = result.rewardCurrency === 'ton' ? 'TON' : result.rewardCurrency === 'tickets' ? 'tickets' : 'coins';
+    await bot.answerCallbackQuery(query.id, { text: 'Reward credited' });
+    await bot.editMessageCaption(
+      `Approved mini app task review\n\n` +
+      `Review ID: ${review._id}\n` +
+      `Task: ${task.title}\n` +
+      `Reward credited: +${result.rewardEarned} ${currencyName}`,
+      {
+        chat_id: query.message.chat.id,
+        message_id: query.message.message_id
+      }
+    ).catch(() => {});
+    await bot.sendMessage(
+      user.telegramChatId || user.telegramId,
+      `Your task "${task.title}" is verified and reward is credited: +${result.rewardEarned} ${currencyName}.\n\nComplete more tasks and win more.`
+    );
+  } catch (error) {
+    if (error.statusCode === 400) {
+      review.status = 'rejected';
+      review.reviewedBy = adminTelegramId;
+      review.reviewedAt = new Date();
+      review.rejectionReason = error.message;
+      await review.save();
+      await bot.answerCallbackQuery(query.id, { text: error.message, show_alert: true });
+      return;
+    }
+
+    throw error;
+  }
 };
 
 const getStarsProviderToken = () => process.env.TELEGRAM_STARS_PROVIDER_TOKEN || '';
@@ -954,6 +1329,58 @@ export const initTelegramBot = () => {
     bot.on('message', async (msg) => {
       if (msg?.successful_payment) {
         await processSuccessfulStarsPayment(msg);
+        return;
+      }
+
+      if (msg?.photo?.length) {
+        try {
+          const result = await submitMiniAppScreenshotForReview({
+            chatId: msg.chat.id,
+            telegramId: msg.from.id.toString(),
+            photo: msg.photo
+          });
+
+          if (!result.handled) {
+            return;
+          }
+        } catch (error) {
+          logger.error({ err: sanitizeError(error), chatId: msg.chat.id }, 'Mini app screenshot review submission failed');
+          await bot.sendMessage(msg.chat.id, 'Could not submit that screenshot right now. Please try again later.');
+        }
+        return;
+      }
+
+      const text = String(msg?.text || '').trim();
+      if (!text || text.startsWith('/')) {
+        return;
+      }
+
+      try {
+        const result = await collectMiniAppReferralLink({
+          chatId: msg.chat.id,
+          telegramId: msg.from.id.toString(),
+          referralLink: text
+        });
+
+        if (!result.handled) {
+          return;
+        }
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId: msg.chat.id }, 'Mini app referral link submission failed');
+        await bot.sendMessage(msg.chat.id, 'Could not save that referral link right now. Please try again later.');
+      }
+    });
+
+    bot.on('callback_query', async (query) => {
+      if (!String(query.data || '').startsWith(`${MINIAPP_REVIEW_CALLBACK_PREFIX}:`)) {
+        return;
+      }
+
+      try {
+        await handleMiniAppReviewCallback(query);
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), queryId: query.id }, 'Mini app review callback failed');
+        await bot.answerCallbackQuery(query.id, { text: 'Review action failed', show_alert: true }).catch(() => {});
       }
     });
     
@@ -968,6 +1395,7 @@ export const initTelegramBot = () => {
       try {
         // Find or update user with chat ID
         const user = await User.findOne({ telegramId });
+        const miniAppTaskMatch = /^miniapp_task_(.+)$/i.exec(startParam || '');
         
         if (user) {
           // Update chat ID for existing user
@@ -975,6 +1403,15 @@ export const initTelegramBot = () => {
             user.telegramChatId = chatId.toString();
             await user.save();
             logger.info({ telegramId, chatId }, 'Chat ID saved for existing user');
+          }
+
+          if (miniAppTaskMatch) {
+            await setPendingMiniAppTask({
+              chatId,
+              telegramId,
+              taskId: miniAppTaskMatch[1]
+            });
+            return;
           }
 
           // Welcome back message
@@ -988,6 +1425,14 @@ export const initTelegramBot = () => {
             `Ready to solve more puzzles? Open the game and keep climbing! 🚀`
           );
         } else {
+          if (miniAppTaskMatch) {
+            await bot.sendMessage(
+              chatId,
+              `Open One Move Game once before confirming a mini app task, then come back and send your referral link here.`
+            );
+            return;
+          }
+
           // New user - send welcome message
           await bot.sendMessage(
             chatId,
@@ -1005,6 +1450,27 @@ export const initTelegramBot = () => {
           chatId,
           `Something went wrong! Please try again later. 🔧`
         );
+      }
+    });
+
+    bot.onText(/\/(?:taskcode|confirmtask)(?:\s+([\s\S]+))?/, async (msg, match) => {
+      const chatId = msg.chat.id;
+      const telegramId = msg.from.id.toString();
+      const referralLink = (match[1] || '').trim();
+
+      if (!referralLink) {
+        await bot.sendMessage(chatId, 'Send your mini app referral link after the command, for example: /taskcode https://example.com/app?ref=ABC123');
+        return;
+      }
+
+      try {
+        const result = await collectMiniAppReferralLink({ chatId, telegramId, referralLink });
+        if (!result.handled) {
+          await bot.sendMessage(chatId, 'No mini app task is waiting for confirmation. Open the mini app task from One Move Game first.');
+        }
+      } catch (error) {
+        logger.error({ err: sanitizeError(error), chatId }, 'Mini app referral link command failed');
+        await bot.sendMessage(chatId, 'Could not save that referral link right now. Please try again later.');
       }
     });
 
@@ -1477,6 +1943,7 @@ export const initTelegramBot = () => {
           `/requeue [failed|manual|all] [limit] - Move payouts to pending\n` +
           `/taskcreate or /addtask key=value ... - Create a task\n` +
           `/taskmanage list|edit|disable|enable ... - Manage tasks\n` +
+          `/taskcode <referral-link> - Submit mini app proof for admin review\n` +
           `/bonuswin [message] - Start 24h +0.05 TON win campaign for existing users\n` +
           `/precheck - Check payout readiness\n` +
           `/stats - View stats\n` +

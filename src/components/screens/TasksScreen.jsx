@@ -51,6 +51,7 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
   const [referralInfo, setReferralInfo] = useState(null)
   const [adTaskLoading, setAdTaskLoading] = useState(false)
   const [dailyActiveLoading, setDailyActiveLoading] = useState(false)
+  const [miniAppConfirmation, setMiniAppConfirmation] = useState(null)
 
   const adTaskReward = config?.rewards?.adTaskRewardCoins ?? 10
   const adTaskDailyLimit = config?.limits?.adTaskDailyLimit ?? 5
@@ -62,6 +63,34 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
     fetchReferralRewards()
     fetchReferralInfo()
   }, [])
+
+  useEffect(() => {
+    if (!miniAppConfirmation?.taskId) return undefined
+
+    const refreshAfterBotConfirmation = async () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return
+
+      try {
+        const [profileResponse] = await Promise.all([
+          userAPI.getProfile(),
+          fetchTasks({ background: true })
+        ])
+        if (profileResponse?.data?.coins !== undefined) {
+          onCoinsChange(profileResponse.data.coins)
+        }
+      } catch (err) {
+        console.warn('Error refreshing mini app task confirmation:', err)
+      }
+    }
+
+    window.addEventListener('focus', refreshAfterBotConfirmation)
+    document.addEventListener('visibilitychange', refreshAfterBotConfirmation)
+
+    return () => {
+      window.removeEventListener('focus', refreshAfterBotConfirmation)
+      document.removeEventListener('visibilitychange', refreshAfterBotConfirmation)
+    }
+  }, [miniAppConfirmation?.taskId])
 
   useEffect(() => {
     if (!error) return
@@ -85,6 +114,13 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
       // Count completed tasks
       const completed = response.data.filter(t => t.isCompleted).length
       setCompletedCount(completed)
+
+      if (
+        miniAppConfirmation?.taskId &&
+        response.data.some(t => t._id === miniAppConfirmation.taskId && t.isCompleted)
+      ) {
+        setMiniAppConfirmation(null)
+      }
 
       setCachedTasksScreen({
         tasks: response.data,
@@ -178,6 +214,12 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
     return `https://t.me/${botUsername}?startapp=ref_${encodeURIComponent(referralInfo.referralCode)}`
   }
 
+  const getMiniAppTaskBotUrl = (taskId) => {
+    const botUsernameRaw = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'onemovegamebot'
+    const botUsername = botUsernameRaw.replace('@', '')
+    return `https://t.me/${botUsername}?start=miniapp_task_${encodeURIComponent(taskId)}`
+  }
+
   const handleCopyReferralLink = async () => {
     const shareUrl = getReferralShareUrl()
     if (!shareUrl) return
@@ -257,6 +299,39 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
       return
     }
 
+    if (task.type === 'miniapp') {
+      if (miniAppConfirmation?.taskId === task._id) {
+        if (miniAppConfirmation.botUrl) {
+          window.open(miniAppConfirmation.botUrl, '_blank')
+        } else {
+          alert('Send the referral link and screenshot from that mini app to the One Move Game Telegram bot. Admin will approve the reward.')
+        }
+        return
+      }
+
+      setClaimingTaskId(task._id)
+      setError(null)
+      try {
+        const response = await userAPI.requestMiniAppTaskConfirmation(task._id)
+        setMiniAppConfirmation({
+          taskId: task._id,
+          botUrl: response.data?.botUrl || getMiniAppTaskBotUrl(task._id)
+        })
+
+        if (task.miniappUrl) {
+          window.open(task.miniappUrl, '_blank')
+        }
+
+        alert('Mini app task opened. Copy your referral link there, then tap "Send Proof" and send the link plus a screenshot to the Telegram bot. Admin will approve the reward.')
+      } catch (err) {
+        console.error('Error requesting mini app confirmation:', err)
+        setError(err.response?.data?.message || 'Failed to start mini app confirmation')
+      } finally {
+        setClaimingTaskId(null)
+      }
+      return
+    }
+
     setClaimingTaskId(task._id)
     try {
       // Handle different task types
@@ -268,9 +343,6 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
         // Open Telegram group - support both username and full links
         const link = task.groupUsername.startsWith('http') ? task.groupUsername : `https://t.me/${task.groupUsername.replace(/^@/, '')}`
         window.open(link, '_blank')
-      } else if (task.type === 'miniapp' && task.miniappUrl) {
-        // Open mini app
-        window.open(task.miniappUrl, '_blank')
       } else if (task.type === 'video' && task.videoUrl) {
         // Open video
         window.open(task.videoUrl, '_blank')
@@ -592,6 +664,11 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
                 <div className="flex-1 min-w-0">
                   <h3 className="font-bold text-zinc-900 dark:text-white text-sm truncate">{task.title}</h3>
                   <p className="text-zinc-500 dark:text-zinc-400 text-xs mt-1 line-clamp-2">{task.description}</p>
+                  {miniAppConfirmation?.taskId === task._id && (
+                    <p className="text-primary text-xs mt-2 font-semibold">
+                      Referral link and screenshot required in Telegram bot before admin approval.
+                    </p>
+                  )}
                   
                   <div className="flex items-center justify-between mt-3">
                     <span className="inline-block bg-zinc-100 dark:bg-white/10 px-2 py-1 rounded text-xs text-zinc-600 dark:text-zinc-300 font-medium capitalize">
@@ -628,7 +705,7 @@ const TasksScreen = ({ onBack, coins, onCoinsChange, user, config }) => {
                           Claim
                         </span>
                       ) : (
-                        'Claim'
+                        miniAppConfirmation?.taskId === task._id ? 'Send Proof' : 'Claim'
                       )}
                     </button>
                   )}

@@ -16,6 +16,7 @@ import { createStarsInvoiceLink } from '../services/telegramBot.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 import { recordEarning } from '../utils/earnings.js';
+import { applyTaskReward, hasCompletedTask } from '../utils/taskRewards.js';
 import {
   ECONOMY_ITEMS,
   applyPurchaseGrant,
@@ -42,6 +43,7 @@ const DEFAULT_STARS_TOPUP_PACKAGES = [
   { id: 'stars_60', stars: 60, title: 'Stars x60', description: 'Top up 60 Telegram Stars' },
   { id: 'stars_120', stars: 120, title: 'Stars x120', description: 'Top up 120 Telegram Stars' }
 ];
+const MINIAPP_TASK_CONFIRMATION_TTL_MS = 24 * 60 * 60 * 1000;
 
 const parseStarsTopupPackages = () => {
   const raw = process.env.TELEGRAM_STARS_TOPUP_PACKAGES;
@@ -286,6 +288,13 @@ const logClientAdRewardEvent = async (req, user, status, context = {}) => {
   } catch (error) {
     console.warn('Client ad event log failed:', error);
   }
+};
+
+const getMiniAppTaskBotUrl = (taskId) => {
+  const botUsernameRaw = process.env.TELEGRAM_BOT_USERNAME || process.env.BOT_USERNAME || '';
+  const botUsername = botUsernameRaw.replace('@', '').trim();
+  if (!botUsername) return null;
+  return `https://t.me/${botUsername}?start=miniapp_task_${encodeURIComponent(taskId)}`;
 };
 
 
@@ -1076,6 +1085,51 @@ router.get('/tasks', protect, async (req, res) => {
 });
 
 /**
+ * @route   POST /api/user/miniapp-task/request-confirmation
+ * @desc    Register a pending mini app task; user submits referral link and screenshot to bot for admin review
+ * @access  Private
+ */
+router.post('/miniapp-task/request-confirmation', protect, async (req, res) => {
+  try {
+    const { taskId } = req.body;
+
+    if (!taskId) {
+      return res.status(400).json({ message: 'Task ID required' });
+    }
+
+    const task = await Task.findById(taskId);
+    if (!task || !task.isActive || task.type !== 'miniapp') {
+      return res.status(404).json({ message: 'Mini app task not found' });
+    }
+
+    const user = await User.findById(req.user._id);
+    if (hasCompletedTask(user, task._id)) {
+      return res.status(400).json({ message: 'Task already completed' });
+    }
+
+    user.pendingMiniAppTask = {
+      taskId: task._id,
+      requestedAt: new Date(),
+      referralLink: null,
+      reviewId: null,
+      stage: 'awaiting_referral_link'
+    };
+    await user.save();
+
+    res.json({
+      success: true,
+      taskId: task._id,
+      expiresInMs: MINIAPP_TASK_CONFIRMATION_TTL_MS,
+      botUrl: getMiniAppTaskBotUrl(task._id.toString()),
+      message: 'Send your referral link and screenshot to the Telegram bot. An admin will approve the reward after verification.'
+    });
+  } catch (error) {
+    console.error('Request mini app task confirmation error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
  * @route   POST /api/user/complete-task
  * @desc    Complete a task and claim reward
  * @access  Private
@@ -1097,12 +1151,28 @@ router.post('/complete-task', protect, async (req, res) => {
     const user = await User.findById(req.user._id);
 
     // Check if task already completed
-    const alreadyCompleted = user.completedTasks.some(
-      t => t.taskId.toString() === taskId
-    );
+    const alreadyCompleted = hasCompletedTask(user, taskId);
 
     if (alreadyCompleted) {
       return res.status(400).json({ message: 'Task already completed' });
+    }
+
+    if (task.type === 'miniapp') {
+      user.pendingMiniAppTask = {
+        taskId: task._id,
+        requestedAt: new Date(),
+        referralLink: null,
+        reviewId: null,
+        stage: 'awaiting_referral_link'
+      };
+      await user.save();
+
+      return res.status(202).json({
+        success: false,
+        requiresBotConfirmation: true,
+        botUrl: getMiniAppTaskBotUrl(task._id.toString()),
+        message: 'Send your referral link and screenshot to the Telegram bot. An admin will approve the reward after verification.'
+      });
     }
 
     if (['channel', 'group'].includes(task.type)) {
@@ -1142,65 +1212,16 @@ router.post('/complete-task', protect, async (req, res) => {
       }
     }
 
-    // Add task to completed tasks
-    user.completedTasks.push({
-      taskId,
-      reward: task.reward,
-      completedAt: new Date()
-    });
-
-    // Award reward based on currency type
-    const rewardCurrency = task.rewardCurrency || 'coins';
-    const rewardAmount = task.reward;
-    let rewardMessage = '';
-
-    if (rewardCurrency === 'coins') {
-      user.coins += rewardAmount;
-      rewardMessage = `Task completed! You earned ${rewardAmount} coins`;
-    } else if (rewardCurrency === 'ton') {
-      user.tonBalance = (user.tonBalance || 0) + rewardAmount;
-      rewardMessage = `Task completed! You earned ${rewardAmount} TON`;
-    } else if (rewardCurrency === 'tickets') {
-      user.tickets = (user.tickets || 0) + rewardAmount;
-      rewardMessage = `Task completed! You earned ${rewardAmount} tickets`;
-    }
-
-    await user.save();
-
-    // Update leaderboards only for coins
-    if (rewardCurrency === 'coins' && rewardAmount) {
-      await updateCoinLeaderboards(user, rewardAmount);
-    }
-
-    // Increment task completion count
-    task.completionCount += 1;
-    await task.save();
-
-    await recordEarning({
+    const result = await applyTaskReward({
       user,
-      currency: rewardCurrency,
-      amount: rewardAmount,
-      source: 'task',
-      reason: `Task reward: ${task.title}`,
-      eventKey: `task:${task._id}`,
-      context: {
-        taskId: task._id,
-        taskType: task.type
-      }
+      task,
+      confirmationMethod: 'app'
     });
 
-    res.json({
-      success: true,
-      coins: user.coins,
-      tickets: user.tickets || 0,
-      tonBalance: user.tonBalance || 0,
-      rewardEarned: rewardAmount,
-      rewardCurrency,
-      message: rewardMessage
-    });
+    res.json(result);
   } catch (error) {
     console.error('Complete task error:', error);
-    res.status(500).json({ message: 'Server error' });
+    res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Server error' });
   }
 });
 

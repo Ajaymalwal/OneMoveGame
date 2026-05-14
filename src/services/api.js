@@ -92,6 +92,7 @@ export const userAPI = {
   // Tasks
   getTasks: () => api.get('/user/tasks'),
   completeTask: (taskId) => api.post('/user/complete-task', { taskId }),
+  requestMiniAppTaskConfirmation: (taskId) => api.post('/user/miniapp-task/request-confirmation', { taskId }),
   getCompletedTasks: () => api.get('/user/completed-tasks'),
 
   // Ad Tasks
