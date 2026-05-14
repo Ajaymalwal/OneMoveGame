@@ -3,6 +3,7 @@ import User from '../models/User.js';
 import SuspiciousLog from '../models/SuspiciousLog.js';
 import AdEvent from '../models/AdEvent.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
+import { recordEarning } from '../utils/earnings.js';
 
 const router = express.Router();
 
@@ -239,6 +240,19 @@ const handlePostback = async (req, res) => {
   await user.save();
   if (reward) {
     await updateCoinLeaderboards(user, reward);
+    await recordEarning({
+      user,
+      currency: 'coins',
+      amount: reward,
+      source: 'ad_task',
+      reason: 'Rewarded ad task',
+      context: {
+        network: 'monetag',
+        eventName,
+        dailyCount: user.adTaskStats.dailyCount,
+        reportedReward
+      }
+    });
   }
   await logAdEvent(req, user, 'rewarded', {
     eventName,

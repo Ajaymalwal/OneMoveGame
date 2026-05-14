@@ -1,4 +1,5 @@
 import TelegramBot from 'node-telegram-bot-api';
+import crypto from 'crypto';
 import User from '../models/User.js';
 import Task from '../models/Task.js';
 import TonPayout from '../models/TonPayout.js';
@@ -222,6 +223,114 @@ const broadcastToUsers = async (message) => {
 const isAdmin = (telegramId) => {
   const adminIds = (process.env.TELEGRAM_ADMIN_IDS || '').split(',').map(id => id.trim());
   return adminIds.includes(String(telegramId));
+};
+
+const extractTransactionHash = (providerResponse = {}) => (
+  providerResponse.transactionHash ||
+  providerResponse.txHash ||
+  providerResponse.hash ||
+  providerResponse.transaction?.hash ||
+  providerResponse.result?.hash ||
+  null
+);
+
+const buildPayoutHash = (payout) => {
+  const providerResponse = payout?.providerResponse || {};
+  return crypto
+    .createHash('sha256')
+    .update([
+      payout?._id?.toString?.() || '',
+      payout?.telegramId || '',
+      payout?.walletAddress || '',
+      payout?.netAmount ?? payout?.amount ?? '',
+      providerResponse.confirmedSeqno ?? providerResponse.seqno ?? '',
+      providerResponse.amountNano || ''
+    ].join('|'))
+    .digest('hex');
+};
+
+const getPublicGameUrl = () =>
+  process.env.PUBLIC_APP_URL ||
+  process.env.TELEGRAM_MINI_APP_URL ||
+  process.env.FRONTEND_URL ||
+  '';
+
+export const sendPayoutSuccessMessage = async (payout, userInput = null) => {
+  if (!bot) {
+    logger.warn({ payoutId: payout?._id?.toString?.() }, 'Payout success message skipped: bot not initialized');
+    return { sent: false, reason: 'bot_not_initialized' };
+  }
+
+  if (!payout || payout.userNotifiedAt) {
+    return { sent: false, reason: payout ? 'already_notified' : 'missing_payout' };
+  }
+
+  try {
+    const user = userInput || await User.findOne({ telegramId: String(payout.telegramId) })
+      .select('telegramId telegramChatId telegramFirstName')
+      .lean();
+    const chatId = user?.telegramChatId || user?.telegramId || payout.telegramId;
+    if (!chatId) {
+      payout.notificationError = 'missing_chat_id';
+      await payout.save();
+      return { sent: false, reason: 'missing_chat_id' };
+    }
+
+    const providerResponse = payout.providerResponse || {};
+    const amount = payout.netAmount ?? payout.amount;
+    const payoutHash = buildPayoutHash(payout);
+    const txHash = extractTransactionHash(providerResponse);
+    const gameUrl = getPublicGameUrl();
+    const shareText = [
+      `I just received ${amount} TON from One Move Game.`,
+      'One puzzle. One perfect move. Real rewards.',
+      gameUrl
+    ].filter(Boolean).join(' ');
+    const shareUrl = `https://t.me/share/url?text=${encodeURIComponent(shareText)}`;
+
+    const message =
+      `✅ Your TON payout is complete!\n\n` +
+      `Amount sent: ${amount} TON\n` +
+      `Wallet: ${payout.walletAddress}\n` +
+      `Source: ${payout.source} (${payout.periodKey})\n` +
+      `Payout ID: ${payout._id}\n` +
+      `Payout hash: ${payoutHash}\n` +
+      `Transaction hash: ${txHash || 'Not returned by provider yet'}\n` +
+      `Network: ${providerResponse.network || process.env.TON_NETWORK || 'mainnet'}\n` +
+      `Seqno: ${providerResponse.confirmedSeqno ?? providerResponse.seqno ?? 'n/a'}\n\n` +
+      `Share this win and invite friends to play One Move Game.`;
+
+    const inlineKeyboard = [
+      [{ text: 'Share my payout', url: shareUrl }]
+    ];
+    if (gameUrl) {
+      inlineKeyboard.push([{ text: 'Open One Move Game', url: gameUrl }]);
+    }
+
+    await bot.sendMessage(chatId, message, {
+      disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: inlineKeyboard }
+    });
+
+    payout.userNotifiedAt = new Date();
+    payout.notificationError = null;
+    await payout.save();
+
+    return { sent: true };
+  } catch (error) {
+    logger.warn({
+      err: sanitizeError(error),
+      payoutId: payout?._id?.toString?.(),
+      telegramId: payout?.telegramId
+    }, 'Failed to send payout success message');
+
+    if (payout) {
+      payout.notificationError = error.message;
+      await payout.save().catch(() => {});
+    }
+
+    return { sent: false, reason: error.message };
+  }
 };
 
 const parseKeyValueArgs = (input) => {
@@ -665,6 +774,23 @@ const processSinglePayout = async (payout) => {
   try {
     if (!payout) return { success: false, status: 'failed', error: 'missing_payout' };
     if (payout.status === 'paid') return { success: true, status: 'paid' };
+    if (isAdmin(payout.telegramId)) {
+      payout.status = 'failed';
+      payout.lastError = 'admin_payout_blocked';
+      payout.providerResponse = {
+        ...(payout.providerResponse || {}),
+        reason: 'admin_payout_blocked'
+      };
+      await payout.save();
+
+      const adminUser = await User.findOne({ telegramId: String(payout.telegramId) });
+      if (adminUser) {
+        adminUser.tonPending = Math.max(0, (adminUser.tonPending || 0) - payout.amount);
+        await adminUser.save();
+      }
+
+      return { success: false, status: 'failed', error: payout.lastError };
+    }
     if (payout.attempts >= getTonPayoutMaxAttempts()) {
       return { success: false, status: 'failed', error: 'max_attempts' };
     }
@@ -748,6 +874,8 @@ const processSinglePayout = async (payout) => {
       user.tonPending = Math.max(0, (user.tonPending || 0) - payout.amount);
       await user.save();
     }
+
+    await sendPayoutSuccessMessage(payout, user);
 
     return { success: true, status: 'paid' };
   } catch (error) {
@@ -1592,7 +1720,7 @@ export const sendDailyBroadcast = async () => {
   try {
     logger.info('Starting daily broadcast');
     const message = 
-      `Good morning! ☀️\n\n` +
+      `Open today's box (daily active)! ☀️\n\n` +
       `Time to solve today's puzzle challenge! 🎮\n\n` +
       `🔥 Daily puzzles are waiting\n` +
       `🏆 Check the leaderboard standings\n` +

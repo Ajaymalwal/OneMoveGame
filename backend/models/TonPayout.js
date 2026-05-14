@@ -43,6 +43,8 @@ const tonPayoutSchema = new mongoose.Schema({
   },
   lastAttemptAt: Date,
   lastError: String,
+  userNotifiedAt: Date,
+  notificationError: String,
   providerResponse: mongoose.Schema.Types.Mixed
 }, {
   timestamps: true

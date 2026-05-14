@@ -42,6 +42,7 @@ const ProfileScreen = ({ coins, onHelpClick, onAdminClick, user, config, refresh
   const [achievementStats, setAchievementStats] = useState({ totalUnlocked: 0, totalAvailable: 0 })
   const [showAllAchievements, setShowAllAchievements] = useState(false)
   const [focusedAchievement, setFocusedAchievement] = useState(null)
+  const [earningHistory, setEarningHistory] = useState([])
   const [isAdmin, setIsAdmin] = useState(Boolean(cachedUser?.isAdmin))
 
   useEffect(() => {
@@ -54,12 +55,13 @@ const ProfileScreen = ({ coins, onHelpClick, onAdminClick, user, config, refresh
           setRefreshing(true)
         }
 
-        const [statsResponse, profileResponse, referralResponse, achievementsResponse, referralRewardsResponse] = await Promise.all([
+        const [statsResponse, profileResponse, referralResponse, achievementsResponse, referralRewardsResponse, earningsResponse] = await Promise.all([
           userAPI.getStats(),
           userAPI.getProfile(),
           userAPI.getReferralInfo(),
           userAPI.getAchievements(),
-          userAPI.getReferralRewards().catch(() => ({ data: null }))
+          userAPI.getReferralRewards().catch(() => ({ data: null })),
+          userAPI.getEarningHistory(30).catch(() => ({ data: { items: [] } }))
         ])
 
         const statsData = statsResponse.data
@@ -102,6 +104,8 @@ const ProfileScreen = ({ coins, onHelpClick, onAdminClick, user, config, refresh
         if (referralRewardsResponse?.data) {
           setReferralRewards(referralRewardsResponse.data)
         }
+
+        setEarningHistory(earningsResponse?.data?.items || [])
       } catch (error) {
         console.error('Error fetching profile data:', error)
         const cachedUser = cachedSnapshot
@@ -213,6 +217,31 @@ const ProfileScreen = ({ coins, onHelpClick, onAdminClick, user, config, refresh
       console.error('Failed to share referral:', error)
       alert('Sharing failed. Please try again.')
     }
+  }
+
+  const formatAmount = (entry) => {
+    const value = Number(entry.amount || 0)
+    const amount = entry.currency === 'ton'
+      ? value.toFixed(3).replace(/\.?0+$/, '')
+      : value.toLocaleString()
+    return `+${amount} ${entry.currency?.toUpperCase?.() || ''}`
+  }
+
+  const formatHistoryTime = (value) => {
+    if (!value) return ''
+    return new Date(value).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+  }
+
+  const getCurrencyIcon = (currency) => {
+    if (currency === 'ton') return <TonIcon className="w-4 h-4 text-emerald-500" />
+    if (currency === 'tickets') return <span className="material-symbols-outlined text-[18px] text-blue-500">confirmation_number</span>
+    if (currency === 'stars') return <span className="material-symbols-outlined text-[18px] text-purple-500">star</span>
+    return <span className="material-symbols-outlined text-[18px] text-amber-500">monetization_on</span>
   }
 
   if (loading) {
@@ -388,6 +417,43 @@ const ProfileScreen = ({ coins, onHelpClick, onAdminClick, user, config, refresh
               {showAllAchievements ? 'View Less' : `View All (${achievements.length})`}
             </button>
           )}
+        </div>
+
+        {/* Earning History */}
+        <div className="mb-6">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-lg font-bold text-zinc-900 dark:text-white">Earning History</h3>
+            <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{earningHistory.length}</span>
+          </div>
+          <div className="rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-surface-dark overflow-hidden">
+            {earningHistory.length === 0 ? (
+              <div className="p-4 text-sm text-zinc-500 dark:text-zinc-400">
+                No earnings recorded yet.
+              </div>
+            ) : (
+              earningHistory.slice(0, 8).map((entry, index) => (
+                <div
+                  key={entry.id || `${entry.source}-${entry.time}-${index}`}
+                  className={`flex items-center gap-3 p-4 ${
+                    index > 0 ? 'border-t border-zinc-100 dark:border-white/10' : ''
+                  }`}
+                >
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 dark:bg-white/10">
+                    {getCurrencyIcon(entry.currency)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{entry.reason}</p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {formatHistoryTime(entry.time)}
+                    </p>
+                  </div>
+                  <div className="text-right text-sm font-bold text-emerald-600 dark:text-emerald-300">
+                    {formatAmount(entry)}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
 
         {/* Referral System */}

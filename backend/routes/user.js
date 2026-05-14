@@ -9,10 +9,13 @@ import SuspiciousLog from '../models/SuspiciousLog.js';
 import EconomyTransaction from '../models/EconomyTransaction.js';
 import StarsTopup from '../models/StarsTopup.js';
 import AdEvent from '../models/AdEvent.js';
+import EarningLog from '../models/EarningLog.js';
+import RewardLog from '../models/RewardLog.js';
 import { protect, requireAdmin, requireInternalOrAdmin, isAdminUser } from '../middleware/auth.js';
 import { createStarsInvoiceLink } from '../services/telegramBot.js';
 import { checkAchievements, getAllAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
+import { recordEarning } from '../utils/earnings.js';
 import {
   ECONOMY_ITEMS,
   applyPurchaseGrant,
@@ -314,6 +317,80 @@ router.get('/profile', protect, async (req, res) => {
     });
   } catch (error) {
     console.error('Get profile error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+/**
+ * @route   GET /api/user/earnings/history
+ * @desc    Get user earning history
+ * @access  Private
+ */
+router.get('/earnings/history', protect, async (req, res) => {
+  try {
+    const limit = Math.min(100, Math.max(1, getNumber(req.query.limit, 30)));
+    const user = await User.findById(req.user._id).select('_id telegramId').lean();
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const telegramId = String(user.telegramId);
+    const [earningLogs, rewardLogs] = await Promise.all([
+      EarningLog.find({
+        $or: [
+          { userId: user._id },
+          { telegramId }
+        ]
+      })
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .lean(),
+      RewardLog.find({ telegramId })
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .lean()
+    ]);
+
+    const seenEventKeys = new Set(
+      earningLogs
+        .map((entry) => entry.eventKey)
+        .filter(Boolean)
+    );
+
+    const currentLogs = earningLogs.map((entry) => ({
+      id: entry._id,
+      amount: entry.amount,
+      currency: entry.currency,
+      reason: entry.reason,
+      source: entry.source,
+      time: entry.createdAt,
+      context: entry.context || null
+    }));
+
+    const legacyLogs = rewardLogs
+      .filter((entry) => {
+        const eventKey = `leaderboard:${entry.source}:${entry.periodKey}:${entry.rewardType}`;
+        return !seenEventKeys.has(eventKey);
+      })
+      .map((entry) => ({
+        id: entry._id,
+        amount: entry.amount,
+        currency: entry.rewardType === 'ticket' ? 'tickets' : entry.rewardType,
+        reason: `${entry.source[0].toUpperCase()}${entry.source.slice(1)} leaderboard reward`,
+        source: `leaderboard_${entry.source}`,
+        time: entry.createdAt,
+        context: {
+          periodKey: entry.periodKey
+        }
+      }));
+
+    const items = [...currentLogs, ...legacyLogs]
+      .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
+      .slice(0, limit);
+
+    res.json({ items });
+  } catch (error) {
+    console.error('Get earning history error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
@@ -1084,9 +1161,7 @@ router.post('/complete-task', protect, async (req, res) => {
       user.tonBalance = (user.tonBalance || 0) + rewardAmount;
       rewardMessage = `Task completed! You earned ${rewardAmount} TON`;
     } else if (rewardCurrency === 'tickets') {
-      // Tickets can be stored in economyStats or a dedicated field
-      user.economyStats = user.economyStats || {};
-      user.economyStats.tickets = (user.economyStats.tickets || 0) + rewardAmount;
+      user.tickets = (user.tickets || 0) + rewardAmount;
       rewardMessage = `Task completed! You earned ${rewardAmount} tickets`;
     }
 
@@ -1101,9 +1176,23 @@ router.post('/complete-task', protect, async (req, res) => {
     task.completionCount += 1;
     await task.save();
 
+    await recordEarning({
+      user,
+      currency: rewardCurrency,
+      amount: rewardAmount,
+      source: 'task',
+      reason: `Task reward: ${task.title}`,
+      eventKey: `task:${task._id}`,
+      context: {
+        taskId: task._id,
+        taskType: task.type
+      }
+    });
+
     res.json({
       success: true,
       coins: user.coins,
+      tickets: user.tickets || 0,
       tonBalance: user.tonBalance || 0,
       rewardEarned: rewardAmount,
       rewardCurrency,
@@ -1166,6 +1255,17 @@ router.post('/ad-task/reward', protect, async (req, res) => {
     if (reward) {
       await updateCoinLeaderboards(user, reward);
     }
+    await recordEarning({
+      user,
+      currency: 'coins',
+      amount: reward,
+      source: 'ad_task',
+      reason: 'Rewarded ad task',
+      context: {
+        dailyCount: user.adTaskStats.dailyCount,
+        date: todayKey
+      }
+    });
     await logClientAdRewardEvent(req, user, 'rewarded', {
       rewardCoins: reward
     });
@@ -1294,6 +1394,21 @@ router.post('/daily-active/claim', protect, async (req, res) => {
 
     await user.save();
 
+    if (creditedAmount > 0) {
+      await recordEarning({
+        user,
+        currency: creditedType,
+        amount: creditedAmount,
+        source: 'daily_active',
+        reason: `Daily active day ${preview.nextDay}`,
+        eventKey: `daily_active:${preview.todayKey}`,
+        context: {
+          day: preview.nextDay,
+          date: preview.todayKey
+        }
+      });
+    }
+
     res.json({
       success: true,
       day: preview.nextDay,
@@ -1380,6 +1495,18 @@ router.post('/referral/apply', protect, async (req, res) => {
     referrer.referrals.push({ userId: user._id });
 
     await Promise.all([user.save(), referrer.save()]);
+
+    await recordEarning({
+      user,
+      currency: 'ton',
+      amount: referredTonReward,
+      source: 'referral_signup',
+      reason: 'Referral signup bonus',
+      eventKey: `referral_signup:${user._id}`,
+      context: {
+        referrerId: referrer._id
+      }
+    });
 
     res.json({
       success: true,
@@ -1716,6 +1843,19 @@ router.post('/check-referral-rewards', protect, async (req, res) => {
     referrer.referralStats.tonPending = (referrer.referralStats.tonPending || 0) + tonReward;
 
     await referrer.save();
+
+    await recordEarning({
+      user: referrer,
+      currency: 'ton',
+      amount: tonReward,
+      source: 'referral_level_complete',
+      reason: `Referral reward #${referralPosition}`,
+      eventKey: `referral_level_complete:${user._id}`,
+      context: {
+        referredUserId: user._id,
+        referralPosition
+      }
+    });
 
     res.json({
       success: true,

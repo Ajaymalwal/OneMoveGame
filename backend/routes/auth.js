@@ -7,6 +7,7 @@ import {
   extractTelegramUserProfile, 
   generateTestTelegramData 
 } from '../utils/telegram.js';
+import { recordEarning } from '../utils/earnings.js';
 
 const router = express.Router();
 
@@ -83,6 +84,14 @@ router.post('/telegram', [
         tickets: 0,
         stars: 0,
         lastActiveAt: new Date()
+      });
+      await recordEarning({
+        user,
+        currency: 'ton',
+        amount: JOIN_BONUS_TON,
+        source: 'join_bonus',
+        reason: 'New player join bonus',
+        eventKey: `join_bonus:${user._id}`
       });
       console.log('New user created:', user._id);
     } else {

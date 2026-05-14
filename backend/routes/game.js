@@ -8,6 +8,7 @@ import { protect } from '../middleware/auth.js';
 import { checkAchievements, ACHIEVEMENTS } from '../utils/achievements.js';
 import { generatePuzzle, applyMove, checkWinCondition, isValidMove } from '../utils/puzzle.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
+import { recordEarning } from '../utils/earnings.js';
 
 const router = express.Router();
 
@@ -285,6 +286,19 @@ router.post('/submit-move', protect, async (req, res) => {
                 userRefEntry.tonReward = tonReward;
 
                 await referrer.save();
+                await recordEarning({
+                  user: referrer,
+                  currency: 'ton',
+                  amount: tonReward,
+                  source: 'referral_level_complete',
+                  reason: `Referral reward #${referralPosition}`,
+                  eventKey: `referral_level_complete:${user._id}`,
+                  context: {
+                    referredUserId: user._id,
+                    referralPosition,
+                    level
+                  }
+                });
               }
             }
           } catch (err) {
@@ -304,6 +318,50 @@ router.post('/submit-move', protect, async (req, res) => {
     await user.save();
     if (coinsDelta) {
       await updateCoinLeaderboards(user, coinsDelta);
+      await recordEarning({
+        user,
+        currency: 'coins',
+        amount: coinsDelta,
+        source: 'game_win',
+        reason: `Level ${puzzle.level} win reward`,
+        context: {
+          level: puzzle.level,
+          puzzleId: puzzle._id
+        }
+      });
+    }
+    if (tonBonuses.firstGameTonBonus > 0) {
+      await recordEarning({
+        user,
+        currency: 'ton',
+        amount: tonBonuses.firstGameTonBonus,
+        source: 'first_game_bonus',
+        reason: 'First game TON bonus',
+        eventKey: `first_game_bonus:${user._id}`,
+        context: { puzzleId: puzzle._id }
+      });
+    }
+    if (tonBonuses.firstGameWithinHourTonBonus > 0) {
+      await recordEarning({
+        user,
+        currency: 'ton',
+        amount: tonBonuses.firstGameWithinHourTonBonus,
+        source: 'first_hour_bonus',
+        reason: 'First-hour win bonus',
+        eventKey: `first_hour_bonus:${user._id}`,
+        context: { puzzleId: puzzle._id }
+      });
+    }
+    if (tonBonuses.existingUserWinCampaignTonBonus > 0) {
+      await recordEarning({
+        user,
+        currency: 'ton',
+        amount: tonBonuses.existingUserWinCampaignTonBonus,
+        source: 'win_bonus_campaign',
+        reason: 'Win bonus campaign',
+        eventKey: `win_bonus_campaign:${user._id}:${user.existingUserWinBonusCampaignAt?.getTime?.() || 'active'}`,
+        context: { puzzleId: puzzle._id }
+      });
     }
 
     // Update game stats

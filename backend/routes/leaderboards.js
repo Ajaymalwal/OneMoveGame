@@ -6,10 +6,12 @@ import SuspiciousLog from '../models/SuspiciousLog.js';
 import DailyPuzzleAttempt from '../models/DailyPuzzleAttempt.js';
 import User from '../models/User.js';
 import TonPayout from '../models/TonPayout.js';
-import { protect, requireAdmin } from '../middleware/auth.js';
+import { protect, requireAdmin, isAdminUser } from '../middleware/auth.js';
+import { sendPayoutSuccessMessage } from '../services/telegramBot.js';
 import { trackServerEvent } from '../utils/analytics.js';
 import { updateCoinLeaderboards } from '../utils/leaderboardCoins.js';
 import { sanitizeError } from '../utils/safeError.js';
+import { recordEarning } from '../utils/earnings.js';
 import {
   isToncenterConfigured,
   sendTonTransfer,
@@ -55,6 +57,14 @@ const getUsername = (user) =>
 
 const getTelegramId = (user) => (user.telegramId ? String(user.telegramId) : null);
 
+const getAdminTelegramIds = () =>
+  (process.env.TELEGRAM_ADMIN_IDS || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+
+const isAdminTelegramId = (telegramId) => getAdminTelegramIds().includes(String(telegramId));
+
 const hasValidDistributeToken = (req) => {
   const expected = process.env.LEADERBOARD_DISTRIBUTE_TOKEN;
   if (!expected) return false;
@@ -80,6 +90,8 @@ const logRouteError = (message, error, context = {}) => {
 };
 
 const queueTonPayout = async ({ telegramId, walletAddress, amount, source, periodKey, session }) => {
+  if (isAdminTelegramId(telegramId)) return null;
+
   const query = { telegramId, source, periodKey };
   const existing = session
     ? await TonPayout.findOne(query).session(session)
@@ -111,6 +123,30 @@ const queueTonPayout = async ({ telegramId, walletAddress, amount, source, perio
 const processTonPayout = async (payout) => {
   if (!payout) return { status: 'skipped', reason: 'missing' };
   if (payout.status === 'paid') return { status: 'paid' };
+  if (isAdminTelegramId(payout.telegramId)) {
+    payout.status = 'failed';
+    payout.lastError = 'admin_payout_blocked';
+    payout.providerResponse = {
+      ...(payout.providerResponse || {}),
+      reason: 'admin_payout_blocked'
+    };
+    await payout.save();
+
+    const adminUser = await User.findOne({ telegramId: String(payout.telegramId) });
+    if (adminUser) {
+      adminUser.tonPending = Math.max(0, (adminUser.tonPending || 0) - payout.amount);
+      await adminUser.save();
+    }
+
+    await trackServerEvent('ton_payout_blocked_admin', {
+      source: payout.source,
+      periodKey: payout.periodKey,
+      amount: payout.amount,
+      netAmount: payout.netAmount
+    }, payout.telegramId);
+
+    return { status: 'failed', reason: payout.lastError };
+  }
   if (payout.attempts >= TON_PAYOUT_MAX_ATTEMPTS) {
     return { status: 'failed', reason: 'max_attempts' };
   }
@@ -183,6 +219,8 @@ const processTonPayout = async (payout) => {
       user.tonPending = Math.max(0, (user.tonPending || 0) - payout.amount);
       await user.save();
     }
+
+    await sendPayoutSuccessMessage(payout, user);
 
     await trackServerEvent('ton_payout_paid', {
       source: payout.source,
@@ -539,7 +577,7 @@ const grantReward = async ({ telegramId, rewardType, amount, source, periodKey }
 
       if (rewardType === 'ton') {
         const hasWallet = Boolean(user.tonWalletAddress);
-        const eligible = hasWallet && user.tonBalance >= TON_WITHDRAW_THRESHOLD;
+        const eligible = !isAdminUser(user) && hasWallet && user.tonBalance >= TON_WITHDRAW_THRESHOLD;
         if (eligible) {
           const activePayout = await TonPayout.findOne({
             telegramId: String(telegramId),
@@ -569,6 +607,17 @@ const grantReward = async ({ telegramId, rewardType, amount, source, periodKey }
       if (rewardType === 'coins' && amount) {
         await updateCoinLeaderboards(user, amount);
       }
+      await recordEarning({
+        user,
+        telegramId: String(telegramId),
+        currency: rewardType,
+        amount,
+        source: `leaderboard_${source}`,
+        reason: `${source[0].toUpperCase()}${source.slice(1)} leaderboard reward`,
+        eventKey: `leaderboard:${source}:${periodKey}:${rewardType}`,
+        context: { source, periodKey },
+        session
+      });
       await RewardLog.create([
         {
           telegramId: String(telegramId),
@@ -856,10 +905,16 @@ router.post('/distribute/:type', async (req, res) => {
 });
 
 const queueEligibleTonPayouts = async () => {
-  const eligibleUsers = await User.find({
+  const adminTelegramIds = getAdminTelegramIds();
+  const query = {
     tonWalletAddress: { $ne: null },
     tonBalance: { $gte: TON_WITHDRAW_THRESHOLD }
-  });
+  };
+  if (adminTelegramIds.length) {
+    query.telegramId = { $nin: adminTelegramIds };
+  }
+
+  const eligibleUsers = await User.find(query);
 
   let queued = 0;
 
@@ -896,10 +951,12 @@ const queueEligibleTonPayouts = async () => {
 };
 
 const processPendingTonPayouts = async (limit) => {
-  const pending = await TonPayout.find({
+  const query = {
     status: { $in: ['pending', 'failed'] },
     attempts: { $lt: TON_PAYOUT_MAX_ATTEMPTS }
-  })
+  };
+
+  const pending = await TonPayout.find(query)
     .sort({ createdAt: 1 })
     .limit(limit);
 

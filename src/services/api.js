@@ -74,6 +74,7 @@ export const gameAPI = {
 export const userAPI = {
   getProfile: () => api.get('/user/profile'),
   getStats: () => api.get('/user/stats'),
+  getEarningHistory: (limit = 30) => api.get('/user/earnings/history', { params: { limit } }),
   
   // Retry skip
   skipRetryWithCoins: () => api.post('/user/retry/skip'),
