@@ -90,6 +90,40 @@ const MiniBars = ({ title, rows, valueKey = "value" }) => {
   );
 };
 
+const RevenueBars = ({ title, rows, valueKey = "value", fractionDigits = 6 }) => {
+  const max = Math.max(1e-9, ...rows.map((row) => Number(row[valueKey] || 0)));
+
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-surface-dark">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="text-sm font-bold text-zinc-900 dark:text-white">{title}</h3>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          {formatNumber(rows.reduce((sum, row) => sum + Number(row[valueKey] || 0), 0), { maximumFractionDigits: fractionDigits })}
+        </span>
+      </div>
+      <div className="flex h-32 items-end gap-1">
+        {rows.map((row) => (
+          <div key={row.date} className="flex flex-1 flex-col items-center gap-1">
+            <span className="mb-1 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">
+              {formatNumber(row[valueKey] || 0, { maximumFractionDigits: fractionDigits })}
+            </span>
+
+            <div
+              className="mt-auto w-full rounded-t bg-primary/80"
+              style={{ height: `${Math.max(4, (Number(row[valueKey] || 0) / max) * 88)}px` }}
+              title={`${row.date}: ${row[valueKey] || 0}`}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+        <span>{rows[0]?.date || "-"}</span>
+        <span>{rows[rows.length - 1]?.date || "-"}</span>
+      </div>
+    </div>
+  );
+};
+
 const StatusRows = ({ title, rows, amountLabel }) => (
   <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-surface-dark">
     <h3 className="text-sm font-bold text-zinc-900 dark:text-white">{title}</h3>
@@ -623,6 +657,11 @@ const AdminDashboardScreen = ({ onBack }) => {
                 <MiniBars
                   title="Ad Events"
                   rows={overview?.series?.adEvents || []}
+                />
+                <RevenueBars
+                  title="Ad Estimated Price"
+                  rows={overview?.series?.adEstimated || []}
+                  fractionDigits={6}
                 />
                 <MiniBars
                   title="Daily Puzzle Attempts"

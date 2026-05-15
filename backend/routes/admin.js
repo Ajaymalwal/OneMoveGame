@@ -195,7 +195,12 @@ router.get('/overview', async (req, res) => {
           $group: {
             _id: dateGroup('createdAt'),
             count: { $sum: 1 },
-            rewarded: { $sum: { $cond: [{ $eq: ['$status', 'rewarded'] }, 1, 0] } }
+            rewarded: { $sum: { $cond: [{ $eq: ['$status', 'rewarded'] }, 1, 0] } },
+            estimated: {
+              $sum: {
+                $toDouble: { $ifNull: ['$params.estimated_price', '0'] }
+              }
+            }
           }
         }
       ]),
@@ -324,6 +329,13 @@ router.get('/overview', async (req, res) => {
             date,
             value: row.count || 0,
             rewarded: row.rewarded || 0
+          };
+        }),
+        adEstimated: keys.map((date) => {
+          const row = adEventByDate.get(date) || {};
+          return {
+            date,
+            value: Number(row.estimated || 0)
           };
         }),
         dailyPuzzle: keys.map((date) => {

@@ -30,8 +30,7 @@ const earningLogSchema = new mongoose.Schema({
     required: true
   },
   eventKey: {
-    type: String,
-    default: null
+    type: String
   },
   context: {
     type: mongoose.Schema.Types.Mixed,
@@ -45,7 +44,12 @@ earningLogSchema.index({ userId: 1, createdAt: -1 });
 earningLogSchema.index({ telegramId: 1, createdAt: -1 });
 earningLogSchema.index(
   { userId: 1, eventKey: 1 },
-  { unique: true, sparse: true }
+  {
+    unique: true,
+    partialFilterExpression: {
+      eventKey: { $type: 'string' }
+    }
+  }
 );
 
 const EarningLog = mongoose.model('EarningLog', earningLogSchema);

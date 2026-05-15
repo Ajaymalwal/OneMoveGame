@@ -27,9 +27,12 @@ export const recordEarning = async ({
     amount: normalizedAmount,
     source: String(source || 'unknown'),
     reason: String(reason || 'Reward'),
-    eventKey: eventKey ? String(eventKey) : null,
     context
   };
+
+  if (eventKey) {
+    payload.eventKey = String(eventKey);
+  }
 
   if (!payload.telegramId) return null;
 
