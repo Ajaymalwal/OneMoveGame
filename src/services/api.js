@@ -41,7 +41,9 @@ api.interceptors.response.use(
 // Authentication APIs
 export const authAPI = {
   // Telegram Mini App Authentication
-  telegramAuth: (initData) => api.post('/auth/telegram', { initData }),
+  telegramAuth: (initData, signal) => api.post('/auth/telegram', { initData }, {
+    signal, timeout: 12000, skipAuthRedirect: true
+  }),
   getTelegramTestData: (userId) => api.post('/auth/telegram/test', { userId }),
   
   // Legacy authentication

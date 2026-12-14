@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <title>One Move Only Game</title>
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script async id="telegram-sdk" onerror="this.dataset.failed=1" src="https://telegram.org/js/telegram-web-app.js"></script>
     <script>
       (function () {
         var placeholders = {
@@ -75,7 +75,7 @@
       })();
     </script>
     <script async src="https://tganalytics.xyz/index.js" onload="window.initTelegramAnalytics && window.initTelegramAnalytics()" type="text/javascript"></script>
-    <script src="//libtl.com/sdk.js" data-zone="10581038" data-sdk="show_10581038"></script>
+    <script async src="//libtl.com/sdk.js" data-zone="10581038" data-sdk="show_10581038"></script>
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-CJVXG39BH6"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
@@ -83,6 +83,8 @@
       gtag('js', new Date());
       gtag('config', 'G-CJVXG39BH6', { send_page_view: false });
     </script>
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" />
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" />
   </head>
   <body>
     <div id="root"></div>

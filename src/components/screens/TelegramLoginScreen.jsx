@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { authAPI } from '../../services/api'
 import { persistAuthSession } from '../../utils/persistence'
 import { 
@@ -15,58 +15,51 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
   const [inTelegram] = useState(isInTelegramContext())
   const [error, setError] = useState(null)
 
-  // Initialize Telegram Web App on mount
-  useEffect(() => {
-    const tg = initTelegramWebApp()
-    if (tg) {
-      console.log('Telegram Web App initialized')
-      expandTelegramWebApp()
-      // Auto-authenticate if in Telegram context
-      if (isInTelegramContext()) {
-        authenticateWithTelegram()
-      }
-    }
-  }, [])
+  const pending = useRef(null)
 
-  // Authenticate with Telegram
+  useEffect(() => {
+    // Defer the automatic POST until after StrictMode's cleanup cycle.
+    const timer = setTimeout(() => {
+      if (inTelegram) authenticateWithTelegram()
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      pending.current?.abort()
+    }
+  }, [inTelegram])
+
   const authenticateWithTelegram = async () => {
+    if (pending.current) return
+    const request = new AbortController()
+    pending.current = request
     setLoading(true)
     setError(null)
-
     try {
+      initTelegramWebApp()
+      expandTelegramWebApp()
       const initData = getTelegramInitData()
-      
-      if (!initData) {
-        throw new Error('No Telegram init data available')
+      if (!initData?.trim()) {
+        setError('Reopen One Move from Telegram to sign in.')
+        return
       }
-
-      console.log('Authenticating with Telegram...')
-      
-      const response = await authAPI.telegramAuth(initData)
-      
-      if (response.data.success) {
-        const { token, user } = response.data
-
-        persistAuthSession(token, user)
-        
-        console.log('✅ Authenticated as', user.telegramFirstName)
-        
-        if (onLoginSuccess) {
-          onLoginSuccess(user)
-        }
-      } else {
-        throw new Error(response.data.message || 'Authentication failed')
+      const { data } = await authAPI.telegramAuth(initData, request.signal)
+      if (request.signal.aborted) return
+      if (data?.success !== true || !data.token || !data.user ||
+          getTelegramInitData() !== initData) {
+        setError('Could not verify this session. Reopen One Move from Telegram.')
+        return
       }
+      persistAuthSession(data.token, data.user)
+      onLoginSuccess?.(data.user)
     } catch (err) {
-      console.error('Telegram authentication error:', err)
-      const errorMessage = err.response?.data?.error || err.message || 'Authentication failed'
-      setError(errorMessage)
-      
-      if (onLoginError) {
-        onLoginError(err)
-      }
+      if (request.signal.aborted) return
+      const status = err.response?.status
+      setError([400, 401, 403, 422].includes(status)
+        ? 'Telegram sign-in was rejected. Reopen One Move from Telegram.'
+        : 'Could not reach One Move. Check your connection and try again.')
     } finally {
-      setLoading(false)
+      pending.current = null
+      if (!request.signal.aborted) setLoading(false)
     }
   }
 
@@ -167,7 +160,7 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
           
           <p className="text-gray-300 text-sm mb-4">
             {inTelegram 
-              ? 'Authenticating with Telegram...' 
+              ? (error ? 'Sign-in paused' : 'Authenticating with Telegram...')
               : 'Use Telegram to play this game'}
           </p>
         </div>
@@ -175,7 +168,7 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
         {/* Error Message */}
         {error && (
           <div className="w-full bg-red-900/20 border border-red-500/50 rounded-lg p-4">
-            <p className="text-red-400 text-sm">{error}</p>
+            <p role="alert" className="text-red-400 text-sm">{error}</p>
           </div>
         )}
 
@@ -196,7 +189,7 @@ const TelegramLoginScreen = ({ onLoginSuccess, onLoginError }) => {
             ) : (
               <>
                 <span className="material-symbols-outlined">login</span>
-                <span>Continue with Telegram</span>
+                <span>{error ? 'Try again' : 'Continue with Telegram'}</span>
               </>
             )}
           </button>

@@ -284,7 +284,7 @@ const App = () => {
       const resetForAccountSwitch = telegramContext
         ? resetClientSessionForTelegramAccount(currentTelegramId)
         : false
-      const token = telegramContext ? null : getAuthToken()
+      const token = !telegramContext && import.meta.env.DEV ? getAuthToken() : null
       const cachedUser = token ? getCachedUserData() : null
 
       try {
@@ -1178,7 +1178,6 @@ const App = () => {
     return (
       <TelegramLoginScreen 
         onLoginSuccess={handleLoginSuccess}
-        onLoginError={(error) => console.error('Login error:', error)}
       />
     )
   }

@@ -49,6 +49,7 @@ const StatCard = ({ icon, label, value, sublabel, tone = "zinc" }) => {
 
 const MiniBars = ({ title, rows, valueKey = "value" }) => {
   const max = Math.max(1, ...rows.map((row) => Number(row[valueKey] || 0)));
+  const chartWidth = Math.max(rows.length * 28, 240);
 
   return (
     <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-surface-dark">
@@ -62,29 +63,33 @@ const MiniBars = ({ title, rows, valueKey = "value" }) => {
           )}
         </span>
       </div>
-      <div className="flex h-32 items-end gap-1">
-        {rows.map((row) => (
-          <div
-            key={row.date}
-            className="flex flex-1 flex-col items-center gap-1"
-          >
-            <span className="mb-1 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">
-              {formatNumber(row[valueKey] || 0)}
-            </span>
+      <div className="overflow-x-auto pb-1">
+        <div className="min-w-full" style={{ width: `${chartWidth}px` }}>
+          <div className="flex h-32 items-end gap-1.5">
+            {rows.map((row) => (
+              <div
+                key={row.date}
+                className="flex flex-1 flex-col items-center gap-1"
+              >
+                <span className="mb-1 text-[9px] font-bold leading-none text-zinc-600 dark:text-zinc-300">
+                  {formatNumber(row[valueKey] || 0)}
+                </span>
 
-            <div
-              className="mt-auto w-full rounded-t bg-primary/80"
-              style={{
-                height: `${Math.max(4, (Number(row[valueKey] || 0) / max) * 88)}px`,
-              }}
-              title={`${row.date}: ${row[valueKey] || 0}`}
-            />
+                <div
+                  className="mt-auto w-full rounded-t bg-primary/80"
+                  style={{
+                    height: `${Math.max(4, (Number(row[valueKey] || 0) / max) * 88)}px`,
+                  }}
+                  title={`${row.date}: ${row[valueKey] || 0}`}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="mt-2 flex justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
-        <span>{rows[0]?.date || "-"}</span>
-        <span>{rows[rows.length - 1]?.date || "-"}</span>
+          <div className="mt-2 flex justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+            <span>{rows[0]?.date || "-"}</span>
+            <span>{rows[rows.length - 1]?.date || "-"}</span>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -92,6 +97,7 @@ const MiniBars = ({ title, rows, valueKey = "value" }) => {
 
 const RevenueBars = ({ title, rows, valueKey = "value", fractionDigits = 6 }) => {
   const max = Math.max(1e-9, ...rows.map((row) => Number(row[valueKey] || 0)));
+  const chartWidth = Math.max(rows.length * 28, 240);
 
   return (
     <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-surface-dark">
@@ -101,24 +107,28 @@ const RevenueBars = ({ title, rows, valueKey = "value", fractionDigits = 6 }) =>
           {formatNumber(rows.reduce((sum, row) => sum + Number(row[valueKey] || 0), 0), { maximumFractionDigits: fractionDigits })}
         </span>
       </div>
-      <div className="flex h-32 items-end gap-1">
-        {rows.map((row) => (
-          <div key={row.date} className="flex flex-1 flex-col items-center gap-1">
-            <span className="mb-1 text-[10px] font-bold text-zinc-600 dark:text-zinc-300">
-              {formatNumber(row[valueKey] || 0, { maximumFractionDigits: fractionDigits })}
-            </span>
+      <div className="overflow-x-auto pb-1">
+        <div className="min-w-full" style={{ width: `${chartWidth}px` }}>
+          <div className="flex h-32 items-end gap-1.5">
+            {rows.map((row) => (
+              <div key={row.date} className="flex flex-1 flex-col items-center gap-1">
+                <span className="mb-1 text-[9px] font-bold leading-none text-zinc-600 dark:text-zinc-300">
+                  {formatNumber(row[valueKey] || 0, { maximumFractionDigits: fractionDigits })}
+                </span>
 
-            <div
-              className="mt-auto w-full rounded-t bg-primary/80"
-              style={{ height: `${Math.max(4, (Number(row[valueKey] || 0) / max) * 88)}px` }}
-              title={`${row.date}: ${row[valueKey] || 0}`}
-            />
+                <div
+                  className="mt-auto w-full rounded-t bg-primary/80"
+                  style={{ height: `${Math.max(4, (Number(row[valueKey] || 0) / max) * 88)}px` }}
+                  title={`${row.date}: ${row[valueKey] || 0}`}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="mt-2 flex justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
-        <span>{rows[0]?.date || "-"}</span>
-        <span>{rows[rows.length - 1]?.date || "-"}</span>
+          <div className="mt-2 flex justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+            <span>{rows[0]?.date || "-"}</span>
+            <span>{rows[rows.length - 1]?.date || "-"}</span>
+          </div>
+        </div>
       </div>
     </div>
   );
